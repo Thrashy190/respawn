@@ -62,7 +62,14 @@ func javaFor(version string) string {
 
 // minecraftSpec describes the container of a server. It is made again on each start, so a change in the settings
 // needs only a restart; the world is in the volume.
-func minecraftSpec(s store.Server, cfg Config) docker.Spec {
+func minecraftSpec(s store.Server, players []store.Player, cfg Config) docker.Spec {
+	var whitelist, ops []string
+	for _, p := range players {
+		whitelist = append(whitelist, p.UUID)
+		if p.Op {
+			ops = append(ops, p.UUID)
+		}
+	}
 	return docker.Spec{
 		Name:     containerName(s.ID),
 		ServerID: s.ID,
@@ -78,6 +85,11 @@ func minecraftSpec(s store.Server, cfg Config) docker.Spec {
 			"ONLINE_MODE=TRUE",
 			"ENABLE_WHITELIST=TRUE",
 			"ENFORCE_WHITELIST=TRUE",
+			// The lists in the panel win over whatever changed in the game
+			"WHITELIST=" + strings.Join(whitelist, ","),
+			"EXISTING_WHITELIST_FILE=SYNCHRONIZE",
+			"OPS=" + strings.Join(ops, ","),
+			"EXISTING_OPS_FILE=SYNCHRONIZE",
 		},
 		Network:  cfg.Network,
 		Volume:   s.Volume,

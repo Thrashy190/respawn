@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -97,14 +98,18 @@ func serve() error {
 	}
 	manager := games.NewManager(st, dock, games.NewCatalog(), games.Config{
 		Bind: cfg.GameBind, FirstPort: cfg.FirstPort, LastPort: cfg.LastPort, MaxMemoryMB: cfg.MaxMemoryMB, Network: "respawn-games",
+		BackupDir: filepath.Join(cfg.DataDir, "backups"), BackupEvery: cfg.BackupEvery, BackupKeep: cfg.BackupKeep,
 	})
 	defer manager.Close()
+	go manager.Run(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           server.NewRouter(st, auth, manager),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	// Consoles stay open for as long as someone looks at them: end them, or stopping would wait for them
+	srv.RegisterOnShutdown(manager.CloseConsoles)
 	errs := make(chan error, 1)
 	go func() {
 		slog.Info("listening", "addr", cfg.Addr, "version", version)

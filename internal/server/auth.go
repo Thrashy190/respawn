@@ -114,9 +114,12 @@ func (a *Auth) currentUser(c *gin.Context) *store.User {
 
 // requireUser stops every request without a session.
 func (a *Auth) requireUser(c *gin.Context) {
-	if a.currentUser(c) == nil {
+	user := a.currentUser(c)
+	if user == nil {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "sign in first"})
+		return
 	}
+	c.Set("username", user.Username)
 }
 
 // session tells the web app which screen to show: setting up, signing in, or the servers.

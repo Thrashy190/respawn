@@ -67,6 +67,17 @@ func NewRouter(st Store, a *Auth, g *games.Manager) http.Handler {
 	one.DELETE("", h.deleteServer)
 	one.POST("/start", h.startServer)
 	one.POST("/stop", h.stopServer)
+	one.GET("/console", h.console)
+	one.POST("/console", h.command)
+	one.GET("/players", h.listPlayers)
+	one.POST("/players", h.addPlayer)
+	one.PATCH("/players/:uuid", h.setOp)
+	one.DELETE("/players/:uuid", h.removePlayer)
+	one.GET("/backups", h.listBackups)
+	one.POST("/backups", h.createBackup)
+	one.GET("/backups/:backup/file", h.backupFile)
+	one.POST("/backups/:backup/restore", h.restoreBackup)
+	one.DELETE("/backups/:backup", h.deleteBackup)
 
 	r.NoRoute(func(c *gin.Context) { c.JSON(http.StatusNotFound, gin.H{"error": "not found"}) })
 
@@ -101,7 +112,7 @@ func fail(c *gin.Context, err error) {
 	switch {
 	case errors.As(err, &wrong):
 		status = http.StatusBadRequest
-	case errors.Is(err, games.ErrBusy), errors.Is(err, store.ErrNoPorts):
+	case errors.Is(err, games.ErrBusy), errors.Is(err, games.ErrNotRunning), errors.Is(err, store.ErrNoPorts):
 		status = http.StatusConflict
 	case errors.Is(err, store.ErrNotFound):
 		status = http.StatusNotFound

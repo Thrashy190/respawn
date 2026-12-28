@@ -3,13 +3,17 @@
 package docker
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/netip"
 	"strconv"
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
@@ -177,6 +181,66 @@ func (c *Client) CreateVolume(ctx context.Context, name, serverID string) error 
 func (c *Client) RemoveVolume(ctx context.Context, name string) error {
 	_, err := c.api.VolumeRemove(ctx, name, client.VolumeRemoveOptions{})
 	return ignoreNotFound(err)
+}
+
+// Exec runs a command inside a container and returns what it wrote. There is no shell: each argument arrives as it is.
+func (c *Client) Exec(ctx context.Context, name string, cmd ...string) (string, error) {
+	created, err := c.api.ExecCreate(ctx, name, client.ExecCreateOptions{AttachStdout: true, AttachStderr: true, Cmd: cmd})
+	if errdefs.IsNotFound(err) || errdefs.IsConflict(err) {
+		return "", ErrNoContainer // gone, or not running
+	}
+	if err != nil {
+		return "", err
+	}
+	res, err := c.api.ExecAttach(ctx, created.ID, client.ExecAttachOptions{})
+	if err != nil {
+		return "", err
+	}
+	defer res.Close()
+	// Reading does not look at ctx: closing the connection is what interrupts it
+	defer context.AfterFunc(ctx, res.Close)()
+
+	var out bytes.Buffer
+	if _, err := stdcopy.StdCopy(&out, &out, io.LimitReader(res.Reader, 1<<20)); err != nil {
+		return "", errors.Join(ctx.Err(), err)
+	}
+	done, err := c.api.ExecInspect(ctx, created.ID, client.ExecInspectOptions{})
+	if err != nil {
+		return "", err
+	}
+	if done.ExitCode != 0 {
+		return "", fmt.Errorf("%s ended with %d: %s", cmd[0], done.ExitCode, bytes.TrimSpace(out.Bytes()))
+	}
+	return out.String(), nil
+}
+
+// Logs writes the container's last lines to w and then the new ones, until the container ends or ctx does.
+func (c *Client) Logs(ctx context.Context, name string, tail int, w io.Writer) error {
+	res, err := c.api.ContainerLogs(ctx, name, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Follow: true, Tail: strconv.Itoa(tail)})
+	if errdefs.IsNotFound(err) {
+		return ErrNoContainer
+	}
+	if err != nil {
+		return err
+	}
+	defer res.Close()
+	_, err = stdcopy.StdCopy(w, w, res)
+	return err
+}
+
+// Export reads a folder of a container, running or not, as a tar whose names start with the folder's.
+func (c *Client) Export(ctx context.Context, name, path string) (io.ReadCloser, error) {
+	res, err := c.api.CopyFromContainer(ctx, name, client.CopyFromContainerOptions{SourcePath: path})
+	if errdefs.IsNotFound(err) {
+		return nil, ErrNoContainer
+	}
+	return res.Content, err
+}
+
+// Import unpacks a tar inside a container's folder.
+func (c *Client) Import(ctx context.Context, name, path string, tar io.Reader) error {
+	_, err := c.api.CopyToContainer(ctx, name, client.CopyToContainerOptions{DestinationPath: path, Content: tar})
+	return err
 }
 
 func ignoreNotFound(err error) error {

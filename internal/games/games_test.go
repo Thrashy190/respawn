@@ -1,8 +1,11 @@
 package games
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -24,10 +27,13 @@ type fakeDocker struct {
 	volumes    map[string]bool
 	hold       chan struct{} // when set, downloading an image waits for it
 	createErr  error
+	commands   []string          // what the game was told
+	files      []byte            // the tar Export gives
+	imported   map[string][]byte // container → what Import put in it
 }
 
 func newFakeDocker() *fakeDocker {
-	return &fakeDocker{containers: map[string]docker.Container{}, specs: map[string]docker.Spec{}, volumes: map[string]bool{}}
+	return &fakeDocker{containers: map[string]docker.Container{}, specs: map[string]docker.Spec{}, volumes: map[string]bool{}, imported: map[string][]byte{}}
 }
 
 func (f *fakeDocker) EnsureImage(context.Context, string) error {
@@ -87,6 +93,34 @@ func (f *fakeDocker) Inspect(_ context.Context, name string) (docker.Container, 
 	return c, nil
 }
 
+func (f *fakeDocker) Exec(_ context.Context, name string, cmd ...string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.containers[name].State != "running" {
+		return "", docker.ErrNoContainer
+	}
+	command := strings.Join(cmd[2:], " ") // after rcon-cli --
+	f.commands = append(f.commands, command)
+	if command == "list" {
+		return "There are 1 of a max of 10 players online: \u00a7aAda\n", nil
+	}
+	return "", nil
+}
+func (f *fakeDocker) Logs(_ context.Context, _ string, _ int, w io.Writer) error {
+	_, err := io.WriteString(w, "a line\nanother\n")
+	return err
+}
+func (f *fakeDocker) Export(context.Context, string, string) (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(f.files)), nil
+}
+func (f *fakeDocker) Import(_ context.Context, name, _ string, r io.Reader) error {
+	b, err := io.ReadAll(r)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.imported[name] = b
+	return err
+}
+
 // fakeCatalog answers like the projects' own services, from this machine.
 func fakeCatalog(t *testing.T) *Catalog {
 	mux := http.NewServeMux()
@@ -96,16 +130,18 @@ func fakeCatalog(t *testing.T) *Catalog {
 	answer("/mojang", `{"versions":[{"id":"26.4.1"},{"id":"26.4.1-rc-4"},{"id":"1.21.11"},{"id":"1.8.9"}]}`)
 	answer("/paper", `{"versions":{"1.21":["1.21.9","1.21.11","1.21.11-rc3"],"26.4":["26.4.1","26.4"],"1.16":["1.16.5"]}}`)
 	answer("/fabric", `[{"version":"26.4.1","stable":true},{"version":"26.4-pre-3","stable":false}]`)
+	answer("/profiles/ada", `{"id":"853c80ef3c3749fdaa49938b674adae6","name":"Ada"}`)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	c := NewCatalog()
 	c.Mojang, c.Paper, c.Fabric = srv.URL+"/mojang", srv.URL+"/paper", srv.URL+"/fabric"
+	c.Profiles = srv.URL + "/profiles/"
 	return c
 }
 
 func newTestManager(t *testing.T) (*Manager, *fakeDocker) {
 	d := newFakeDocker()
-	m := NewManager(storetest.Open(t), d, fakeCatalog(t), Config{FirstPort: 25565, LastPort: 25570, MaxMemoryMB: 8192, Network: "test"})
+	m := NewManager(storetest.Open(t), d, fakeCatalog(t), Config{FirstPort: 25565, LastPort: 25570, MaxMemoryMB: 8192, Network: "test", BackupDir: t.TempDir(), BackupEvery: time.Hour, BackupKeep: 2})
 	t.Cleanup(m.Close)
 	return m, d
 }
@@ -231,5 +267,165 @@ func TestWrongSettings(t *testing.T) {
 	}
 	if s, err = m.Update(ctx, s.ID, store.ServerPatch{Version: &newer}); err != nil || s.Version != newer {
 		t.Errorf("update = %+v, %v", s, err)
+	}
+}
+
+// startedServer returns a server that is on.
+func startedServer(t *testing.T, m *Manager) Status {
+	t.Helper()
+	ctx := context.Background()
+	s, err := m.Create(ctx, newServer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.tasks.Wait()
+	return s
+}
+
+func TestPlayers(t *testing.T) {
+	m, d := newTestManager(t)
+	ctx := context.Background()
+	s := startedServer(t, m)
+
+	if err := m.AddPlayer(ctx, s.ID, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	var wrong *InvalidError
+	if err := m.AddPlayer(ctx, s.ID, "nobody"); !errors.As(err, &wrong) {
+		t.Errorf("a name nobody has gave %v", err)
+	}
+	if err := m.AddPlayer(ctx, s.ID, "Ada"); !errors.As(err, &wrong) {
+		t.Errorf("adding someone twice gave %v", err)
+	}
+	list, err := m.Players(ctx, s.ID)
+	if err != nil || len(list) != 1 || list[0].Name != "Ada" {
+		t.Fatalf("Players = %+v, %v", list, err)
+	}
+	if err := m.SetOp(ctx, s.ID, list[0].UUID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemovePlayer(ctx, s.ID, list[0].UUID); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"whitelist add Ada", "op Ada", "deop Ada", "whitelist remove Ada"}
+	if !slices.Equal(d.commands, want) {
+		t.Errorf("the game was told %q, want %q", d.commands, want)
+	}
+	if got, _ := m.Get(ctx, s.ID); got.Online == nil || got.Online.Count != 1 || got.Online.Names[0] != "Ada" {
+		t.Errorf("online = %+v", got.Online)
+	}
+}
+
+func TestListsReachTheContainer(t *testing.T) {
+	spec := minecraftSpec(store.Server{Version: "26.4.1"}, []store.Player{{UUID: "u1"}, {UUID: "u2", Op: true}}, Config{})
+	for _, want := range []string{"WHITELIST=u1,u2", "OPS=u2"} {
+		if !slices.Contains(spec.Env, want) {
+			t.Errorf("%s is missing from %q", want, spec.Env)
+		}
+	}
+}
+
+func TestCommandsLeftToThePanel(t *testing.T) {
+	m, d := newTestManager(t)
+	ctx := context.Background()
+	s := startedServer(t, m)
+	for _, c := range []string{"stop", "/STOP", "whitelist off", "op eve", "say hi\nop eve", ""} {
+		if _, err := m.Command(ctx, s.ID, c); err == nil {
+			t.Errorf("%q was accepted", c)
+		}
+	}
+	if _, err := m.Command(ctx, s.ID, "/say hello there"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.commands, []string{"say hello there"}) {
+		t.Errorf("the game was told %q", d.commands)
+	}
+}
+
+func tarOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	for name, text := range files {
+		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(text)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestBackupAndRestore(t *testing.T) {
+	m, d := newTestManager(t)
+	ctx := context.Background()
+	s := startedServer(t, m)
+	d.files = tarOf(t, map[string]string{"data/world/level.dat": "the old world", "data/libraries/x.jar": "big"})
+
+	if err := m.CreateBackup(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.tasks.Wait()
+	if want := []string{"save-off", "save-all flush", "save-on"}; !slices.Equal(d.commands, want) {
+		t.Errorf("the game was told %q, want %q", d.commands, want)
+	}
+	list, err := m.Backups(ctx, s.ID)
+	if err != nil || len(list) != 1 || list[0].SizeBytes == 0 {
+		t.Fatalf("Backups = %+v, %v", list, err)
+	}
+
+	before, _ := m.store.Server(ctx, s.ID)
+	if err := m.Restore(ctx, s.ID, list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	m.tasks.Wait()
+	got, _ := m.Get(ctx, s.ID)
+	if got.State != "running" || got.Problem != "" || got.Volume == before.Volume {
+		t.Errorf("after restoring: %+v", got)
+	}
+	if d.volumes[before.Volume] || !d.volumes[got.Volume] {
+		t.Errorf("volumes = %v", d.volumes)
+	}
+	r := tar.NewReader(bytes.NewReader(d.imported[containerName(s.ID)]))
+	h, err := r.Next()
+	if err != nil || h.Name != "data/world/level.dat" {
+		t.Fatalf("the first file restored is %+v, %v", h, err)
+	}
+	if _, err := r.Next(); err != io.EOF {
+		t.Error("what the server downloads again was in the backup")
+	}
+	if list, _ = m.Backups(ctx, s.ID); len(list) != 2 || !list[0].Automatic {
+		t.Errorf("no copy was kept of the world before restoring: %+v", list)
+	}
+}
+
+func TestOnlyOldAutomaticBackupsGo(t *testing.T) {
+	m, d := newTestManager(t)
+	ctx := context.Background()
+	s := startedServer(t, m)
+	d.files = tarOf(t, map[string]string{"data/world/level.dat": "x"})
+	if err := m.backup(ctx, s.Server, false); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if err := m.backup(ctx, s.Server, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, _ := m.Backups(ctx, s.ID)
+	if len(list) != 3 || list[2].Automatic {
+		t.Errorf("kept %+v, want the one asked for and the last two automatic ones", list)
+	}
+	m.backUpDue(ctx)
+	m.tasks.Wait()
+	if again, _ := m.Backups(ctx, s.ID); again[0].ID != list[0].ID {
+		t.Error("made another backup before its time")
 	}
 }

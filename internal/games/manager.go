@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/netip"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -38,6 +40,10 @@ type Docker interface {
 	Stop(ctx context.Context, name string, wait time.Duration) error
 	Remove(ctx context.Context, name string) error
 	Inspect(ctx context.Context, name string) (docker.Container, error)
+	Exec(ctx context.Context, name string, cmd ...string) (string, error)
+	Logs(ctx context.Context, name string, tail int, w io.Writer) error
+	Export(ctx context.Context, name, path string) (io.ReadCloser, error)
+	Import(ctx context.Context, name, path string, tar io.Reader) error
 }
 
 // Store is what the manager needs from the database.
@@ -47,6 +53,16 @@ type Store interface {
 	CreateServer(ctx context.Context, in store.NewServer, firstPort, lastPort int) (store.Server, error)
 	UpdateServer(ctx context.Context, id string, p store.ServerPatch) (store.Server, error)
 	DeleteServer(ctx context.Context, id string) error
+
+	Players(ctx context.Context, serverID string) ([]store.Player, error)
+	SetPlayer(ctx context.Context, serverID string, p store.Player) error
+	DeletePlayer(ctx context.Context, serverID, uuid string) (store.Player, error)
+
+	Backups(ctx context.Context, serverID string) ([]store.Backup, error)
+	Backup(ctx context.Context, serverID, id string) (store.Backup, error)
+	CreateBackup(ctx context.Context, b store.Backup) error
+	DeleteBackup(ctx context.Context, serverID, id string) error
+	Restored(ctx context.Context, serverID, volume, version string) (store.Server, error)
 }
 
 // Config is what the settings say about running servers.
@@ -59,6 +75,11 @@ type Config struct {
 	MaxMemoryMB int
 	// Network is the Docker network the servers are on, apart from everything else.
 	Network string
+	// BackupDir is where the backups are written.
+	BackupDir string
+	// BackupEvery is how often a running server gets one by itself (0: never), and BackupKeep how many of those stay.
+	BackupEvery time.Duration
+	BackupKeep  int
 }
 
 // stopWait is how long a server has to save its world before it is killed.
@@ -72,18 +93,25 @@ type Manager struct {
 	catalog *Catalog
 	cfg     Config
 
-	ctx    context.Context // ends when Respawn stops
-	cancel context.CancelFunc
-	tasks  sync.WaitGroup
+	ctx     context.Context // ends when Respawn stops
+	cancel  context.CancelFunc
+	watch   context.Context // ends when consoles must close
+	unwatch context.CancelFunc
+	tasks   sync.WaitGroup
 
 	mu     sync.Mutex
 	doing  map[string]string // server id → what is being done to it
 	failed map[string]string // server id → why the last thing did not work
+	online map[string]online // server id → who was playing a moment ago
 }
 
 func NewManager(st Store, d Docker, catalog *Catalog, cfg Config) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{store: st, docker: d, catalog: catalog, cfg: cfg, ctx: ctx, cancel: cancel, doing: map[string]string{}, failed: map[string]string{}}
+	watch, unwatch := context.WithCancel(context.Background())
+	return &Manager{
+		store: st, docker: d, catalog: catalog, cfg: cfg, ctx: ctx, cancel: cancel, watch: watch, unwatch: unwatch,
+		doing: map[string]string{}, failed: map[string]string{}, online: map[string]online{},
+	}
 }
 
 // Close gives what is under way a few seconds to end, then interrupts it. The game servers keep running.
@@ -142,6 +170,8 @@ type Status struct {
 	State string `json:"state"`
 	// Problem says what went wrong, or is empty.
 	Problem string `json:"problem"`
+	// Online is who is playing, or null when that is not known.
+	Online *Online `json:"online"`
 }
 
 // status asks Docker, which is the only one that knows: a server can also stop by itself or with the machine.
@@ -164,6 +194,10 @@ func (m *Manager) status(ctx context.Context, s store.Server) Status {
 		out.State, out.Problem = "unhealthy", "It is on but does not answer players."
 	case c.State == "running":
 		out.State = "starting"
+	}
+
+	if out.State == "running" {
+		out.Online = m.whoIsOnline(ctx, s.ID)
 	}
 
 	m.mu.Lock()
@@ -305,9 +339,21 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	})
 }
 
+// spec describes the server's container with everything the database says about it.
+func (m *Manager) spec(ctx context.Context, s store.Server) (docker.Spec, error) {
+	players, err := m.store.Players(ctx, s.ID)
+	if err != nil {
+		return docker.Spec{}, err
+	}
+	return minecraftSpec(s, players, m.cfg), nil
+}
+
 // run is the body of Start, for tasks that already hold the server.
 func (m *Manager) run(ctx context.Context, s store.Server) error {
-	spec := minecraftSpec(s, m.cfg)
+	spec, err := m.spec(ctx, s)
+	if err != nil {
+		return err
+	}
 	if err := m.docker.EnsureImage(ctx, spec.Image); err != nil {
 		return fmt.Errorf("download %s: %w", spec.Image, err)
 	}
@@ -339,7 +385,7 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 	})
 }
 
-// Delete removes a server with its world.
+// Delete removes a server with its world and its backups.
 func (m *Manager) Delete(ctx context.Context, id string) error {
 	s, err := m.store.Server(ctx, id)
 	if err != nil {
@@ -350,6 +396,9 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 			return err
 		}
 		if err := m.docker.RemoveVolume(ctx, s.Volume); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(m.backupDir(id)); err != nil {
 			return err
 		}
 		return m.store.DeleteServer(ctx, id)

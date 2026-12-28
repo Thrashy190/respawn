@@ -18,6 +18,8 @@ type Catalog struct {
 	Mojang string
 	Paper  string
 	Fabric string
+	// Profiles finds a player by name.
+	Profiles string
 
 	client *http.Client
 	mu     sync.Mutex
@@ -31,11 +33,12 @@ type cached struct {
 
 func NewCatalog() *Catalog {
 	return &Catalog{
-		Mojang: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
-		Paper:  "https://fill.papermc.io/v3/projects/paper",
-		Fabric: "https://meta.fabricmc.net/v2/versions/game",
-		client: &http.Client{Timeout: 10 * time.Second},
-		cache:  map[string]cached{},
+		Mojang:   "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+		Paper:    "https://fill.papermc.io/v3/projects/paper",
+		Fabric:   "https://meta.fabricmc.net/v2/versions/game",
+		Profiles: "https://api.mojang.com/users/profiles/minecraft/",
+		client:   &http.Client{Timeout: 10 * time.Second},
+		cache:    map[string]cached{},
 	}
 }
 

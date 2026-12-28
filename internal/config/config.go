@@ -36,6 +36,13 @@ type Config struct {
 	FirstPort, LastPort int
 	// MaxMemoryMB is the most memory one of them may ask for.
 	MaxMemoryMB int
+
+	// DataDir is where the backups are kept.
+	DataDir string
+	// BackupEvery is how often a running server is backed up by itself; 0 is never.
+	BackupEvery time.Duration
+	// BackupKeep is how many of those are kept for each server.
+	BackupKeep int
 }
 
 // OIDC is the OpenID Connect provider people sign in with when Auth is "oidc".
@@ -111,6 +118,15 @@ func Load() (Config, error) {
 	}
 	if cfg.MaxMemoryMB, err = strconv.Atoi(env("RESPAWN_MAX_MEMORY_MB", "8192")); err != nil || cfg.MaxMemoryMB < 1024 {
 		errs = append(errs, errors.New("RESPAWN_MAX_MEMORY_MB must be a number of megabytes, 1024 or more"))
+	}
+	cfg.DataDir = env("RESPAWN_DATA_DIR", "data")
+	hours, err := strconv.Atoi(env("RESPAWN_BACKUP_HOURS", "24"))
+	if err != nil || hours < 0 {
+		errs = append(errs, errors.New("RESPAWN_BACKUP_HOURS must be a number of hours, or 0 for no automatic backups"))
+	}
+	cfg.BackupEvery = time.Duration(hours) * time.Hour
+	if cfg.BackupKeep, err = strconv.Atoi(env("RESPAWN_BACKUP_KEEP", "7")); err != nil || cfg.BackupKeep < 1 {
+		errs = append(errs, errors.New("RESPAWN_BACKUP_KEEP must be 1 or more"))
 	}
 	switch cfg.Auth {
 	case "local":
