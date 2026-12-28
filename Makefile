@@ -23,7 +23,7 @@ NPM ?= $(shell command -v npm || echo docker run --rm -v "$(CURDIR)/web:/web" -w
 WEB_SOURCES := $(shell find web/src web/public -type f) web/index.html web/vite.config.ts web/tsconfig.json web/package-lock.json
 GO_DIRS := cmd internal web/embed.go
 
-.PHONY: help build web web-dev run db psql test webcheck check vuln docker
+.PHONY: help build web web-dev run user db psql test webcheck check vuln docker
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  make %-9s %s\n", $$1, $$2}'
@@ -44,6 +44,9 @@ build: web ## Build bin/respawn, with the web app inside
 
 run: build db ## Start Respawn on http://127.0.0.1:8080
 	./bin/respawn serve
+
+user: build db ## Manage accounts: make user ARGS="add ana" (or list, password ana, delete ana)
+	@./bin/respawn user $(ARGS)
 
 db: ## Start only Postgres
 	docker compose up -d --wait db
