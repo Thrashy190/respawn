@@ -11,6 +11,8 @@ Settings are environment variables. With Docker Compose they go in `.env`, next 
 | `RESPAWN_BIND` | `127.0.0.1` | Address of the machine where the panel answers |
 | `RESPAWN_PORT` | `8080` | Its port |
 | `RESPAWN_DB_PORT` | `5434` | Port of Postgres on this machine only, for development |
+| `COMPOSE_PROFILES` | none | `playit` also runs the playit.gg agent ([deployment.md](deployment.md#playitgg)) |
+| `PLAYIT_SECRET_KEY` | none | That agent's key |
 | `RESPAWN_IMAGE` | `ghcr.io/thrashy190/respawn:latest` | Another image, such as `respawn:local` from `make docker` |
 
 ## The panel

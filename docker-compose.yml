@@ -57,6 +57,21 @@ services:
       timeout: 3s
       retries: 15
 
+  # Optional: lets players in through playit.gg (docs/deployment.md, "playit.gg"). COMPOSE_PROFILES=playit turns it on.
+  playit:
+    profiles: [playit]
+    image: ghcr.io/playit-cloud/playit-agent:latest
+    restart: unless-stopped
+    # The machine's own network, because that is where the game servers answer
+    network_mode: host
+    environment:
+      SECRET_KEY: ${PLAYIT_SECRET_KEY:-}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - playit:/var/lib/playit
+
 volumes:
+  playit:
   data:
   db-data:

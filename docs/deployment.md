@@ -26,13 +26,22 @@ By default a game server answers only on the machine itself, on the port its set
 
 | Way | What players need | What to do |
 |---|---|---|
-| A TCP tunnel, such as [playit.gg](https://playit.gg) | Nothing | Run its agent on the machine and point a Minecraft Java tunnel at `127.0.0.1` and the server's port. Your address stays hidden and the router untouched. All the traffic goes through someone else's service |
+| A TCP tunnel, such as [playit.gg](https://playit.gg) | Nothing | See [below](#playitgg). Your address stays hidden and the router untouched. All the traffic goes through someone else's service |
 | A VPN, such as Tailscale | The VPN | `RESPAWN_GAME_BIND=` the machine's VPN address |
 | The home network | To be at home | `RESPAWN_GAME_BIND=` the machine's address there |
 
 An HTTP tunnel, such as Cloudflare Tunnel, does not work: Minecraft does not speak HTTP.
 
 Then write the address in the server's settings, so it is at hand when someone asks. Whichever way it is, only people on the whitelist get in.
+
+### playit.gg
+
+1. Make an account at [playit.gg](https://playit.gg), add an agent of the Docker kind, and copy its secret key.
+2. In `.env`, add `COMPOSE_PROFILES=playit` and `PLAYIT_SECRET_KEY=` with the key, and run `docker compose up -d`.
+3. On playit.gg, give that agent a Minecraft Java tunnel with local address `127.0.0.1` and the port the server's page shows.
+4. Write the address playit.gg gives you in the server's settings.
+
+The agent uses the machine's own network, so **whoever gets into your playit.gg account could point a tunnel at anything that answers on this machine**. Use two-step sign-in there.
 
 ## Backups
 

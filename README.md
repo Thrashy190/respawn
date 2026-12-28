@@ -21,6 +21,7 @@ Run Minecraft servers for your friends on your own machine, from a web page.
 - **Create servers** of Minecraft Java 1.17 or later, with Paper, Fabric or the plain game, and start and stop them.
 - **Choose who plays.** Add people by their Minecraft name. They need no account in Respawn, and nobody else can join.
 - **Mods and plugins** from Modrinth, searched and added from the panel with whatever they depend on.
+- **A dashboard** with who is playing, the memory and disk left, and the latest backups.
 - **A live console** to read the log and send commands.
 - **Backups** every day while a server is on, and whenever you ask. Download them, or go back to one with a click.
 - **Sign in** with accounts kept by Respawn, or with your OpenID Connect provider (Authentik, Keycloak…).

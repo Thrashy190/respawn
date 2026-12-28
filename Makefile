@@ -23,7 +23,7 @@ NPM ?= $(shell command -v npm || echo docker run --rm -v "$(CURDIR)/web:/web" -w
 WEB_SOURCES := $(shell find web/src web/public -type f) web/index.html web/vite.config.ts web/tsconfig.json web/package-lock.json
 GO_DIRS := cmd internal web/embed.go
 
-.PHONY: help build web web-dev run user db psql test webcheck check vuln docker
+.PHONY: help build web web-dev run user db psql test webcheck check vuln docker playit
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  make %-9s %s\n", $$1, $$2}'
@@ -70,3 +70,6 @@ vuln: web/node_modules/.package-lock.json ## Known vulnerabilities the code can 
 
 docker: ## Build the Docker image as respawn:local
 	docker build -t respawn:local --build-arg VERSION=$(VERSION) .
+
+playit: ## Start the playit.gg agent, with PLAYIT_SECRET_KEY from .env
+	docker compose --profile playit up -d playit
