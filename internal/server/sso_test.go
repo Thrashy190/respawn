@@ -8,6 +8,7 @@ import (
 
 	"github.com/Thrashy190/respawn/internal/auth/authtest"
 	"github.com/Thrashy190/respawn/internal/config"
+	"github.com/Thrashy190/respawn/internal/games"
 	"github.com/Thrashy190/respawn/internal/store/storetest"
 )
 
@@ -23,7 +24,7 @@ func startSSO(t *testing.T) (*authtest.IdP, client) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.Config.Handler = NewRouter(st, a)
+	srv.Config.Handler = NewRouter(st, a, games.NewManager(st, nil, games.NewCatalog(), games.Config{}))
 	srv.Start()
 	t.Cleanup(srv.Close)
 	return idp, newBrowser(t, srv.URL)

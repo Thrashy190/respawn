@@ -29,6 +29,13 @@ type Config struct {
 	// Auth is "local" (accounts kept by Respawn) or "oidc" (single sign-on).
 	Auth string
 	OIDC OIDC
+
+	// GameBind is the address of this machine where the game servers answer.
+	GameBind netip.Addr
+	// FirstPort and LastPort are the ports they may use.
+	FirstPort, LastPort int
+	// MaxMemoryMB is the most memory one of them may ask for.
+	MaxMemoryMB int
 }
 
 // OIDC is the OpenID Connect provider people sign in with when Auth is "oidc".
@@ -90,6 +97,20 @@ func Load() (Config, error) {
 	days, err := strconv.Atoi(env("RESPAWN_SESSION_DAYS", "7"))
 	if err != nil || days < 1 || days > 365 {
 		errs = append(errs, errors.New("RESPAWN_SESSION_DAYS must be a number from 1 to 365"))
+	}
+	if cfg.GameBind, err = netip.ParseAddr(env("RESPAWN_GAME_BIND", "127.0.0.1")); err != nil {
+		errs = append(errs, fmt.Errorf("RESPAWN_GAME_BIND: %w", err))
+	}
+	ports := env("RESPAWN_PORTS", "25565-25574")
+	first, last, _ := strings.Cut(ports, "-")
+	var errFirst, errLast error
+	cfg.FirstPort, errFirst = strconv.Atoi(first)
+	cfg.LastPort, errLast = strconv.Atoi(last)
+	if errFirst != nil || errLast != nil || cfg.FirstPort < 1024 || cfg.LastPort > 65535 || cfg.FirstPort > cfg.LastPort {
+		errs = append(errs, fmt.Errorf("RESPAWN_PORTS must be a range like 25565-25574, from 1024 up: got %q", ports))
+	}
+	if cfg.MaxMemoryMB, err = strconv.Atoi(env("RESPAWN_MAX_MEMORY_MB", "8192")); err != nil || cfg.MaxMemoryMB < 1024 {
+		errs = append(errs, errors.New("RESPAWN_MAX_MEMORY_MB must be a number of megabytes, 1024 or more"))
 	}
 	switch cfg.Auth {
 	case "local":

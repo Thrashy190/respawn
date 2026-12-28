@@ -20,21 +20,25 @@ func TestMigrateTwice(t *testing.T) {
 func TestServers(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
-	in := store.NewServer{Name: "survival", Software: "paper", Version: "26.4.1", MemoryMB: 4096}
+	in := store.NewServer{Name: "survival", Software: "paper", Version: "26.4.1", MemoryMB: 4096, MaxPlayers: 10}
 
-	created, err := st.CreateServer(ctx, in)
+	created, err := st.CreateServer(ctx, in, 25565, 25566)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.ID == "" {
-		t.Error("the server has no id")
+	if created.Port != 25565 || created.Volume != "respawn-"+created.ID {
+		t.Errorf("created %+v", created)
 	}
-	if _, err := st.CreateServer(ctx, in); !errors.Is(err, store.ErrConflict) {
+	if _, err := st.CreateServer(ctx, in, 25565, 25566); !errors.Is(err, store.ErrConflict) {
 		t.Errorf("a repeated name gave %v, want ErrConflict", err)
 	}
 	in.Name, in.MemoryMB = "tiny", 10
-	if _, err := st.CreateServer(ctx, in); !errors.Is(err, store.ErrInvalid) {
+	if _, err := st.CreateServer(ctx, in, 25565, 25566); !errors.Is(err, store.ErrInvalid) {
 		t.Errorf("10 MB gave %v, want ErrInvalid", err)
+	}
+
+	if _, err := st.CreateServer(ctx, in, 25565, 25565); !errors.Is(err, store.ErrNoPorts) {
+		t.Errorf("no free port gave %v, want ErrNoPorts", err)
 	}
 
 	list, err := st.Servers(ctx)

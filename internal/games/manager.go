@@ -1,0 +1,357 @@
+// Package games runs game servers: it turns what the database says about each into a container.
+package games
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Thrashy190/respawn/internal/docker"
+	"github.com/Thrashy190/respawn/internal/store"
+)
+
+// ErrBusy means something else is being done to the server.
+var ErrBusy = errors.New("the server is busy: wait for it to finish")
+
+// InvalidError is a mistake in what was asked, in words for the person who asked.
+type InvalidError struct{ msg string }
+
+func (e *InvalidError) Error() string { return e.msg }
+
+func invalid(format string, args ...any) error { return &InvalidError{fmt.Sprintf(format, args...)} }
+
+// Docker is what the manager needs from Docker (internal/docker). Tests use a fake one.
+type Docker interface {
+	EnsureImage(ctx context.Context, ref string) error
+	EnsureNetwork(ctx context.Context, name string) error
+	CreateVolume(ctx context.Context, name, serverID string) error
+	RemoveVolume(ctx context.Context, name string) error
+	Create(ctx context.Context, s docker.Spec) error
+	Start(ctx context.Context, name string) error
+	Stop(ctx context.Context, name string, wait time.Duration) error
+	Remove(ctx context.Context, name string) error
+	Inspect(ctx context.Context, name string) (docker.Container, error)
+}
+
+// Store is what the manager needs from the database.
+type Store interface {
+	Servers(ctx context.Context) ([]store.Server, error)
+	Server(ctx context.Context, id string) (store.Server, error)
+	CreateServer(ctx context.Context, in store.NewServer, firstPort, lastPort int) (store.Server, error)
+	UpdateServer(ctx context.Context, id string, p store.ServerPatch) (store.Server, error)
+	DeleteServer(ctx context.Context, id string) error
+}
+
+// Config is what the settings say about running servers.
+type Config struct {
+	// Bind is the address of this machine where the servers' ports answer.
+	Bind netip.Addr
+	// FirstPort and LastPort are the ports servers may use.
+	FirstPort, LastPort int
+	// MaxMemoryMB is the most one server may ask for.
+	MaxMemoryMB int
+	// Network is the Docker network the servers are on, apart from everything else.
+	Network string
+}
+
+// stopWait is how long a server has to save its world before it is killed.
+const stopWait = 90 * time.Second
+
+// Manager runs the servers. What takes long (downloading an image, stopping) happens in the background: the request
+// that asked for it returns at once and State tells how it goes.
+type Manager struct {
+	store   Store
+	docker  Docker
+	catalog *Catalog
+	cfg     Config
+
+	ctx    context.Context // ends when Respawn stops
+	cancel context.CancelFunc
+	tasks  sync.WaitGroup
+
+	mu     sync.Mutex
+	doing  map[string]string // server id → what is being done to it
+	failed map[string]string // server id → why the last thing did not work
+}
+
+func NewManager(st Store, d Docker, catalog *Catalog, cfg Config) *Manager {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Manager{store: st, docker: d, catalog: catalog, cfg: cfg, ctx: ctx, cancel: cancel, doing: map[string]string{}, failed: map[string]string{}}
+}
+
+// Close gives what is under way a few seconds to end, then interrupts it. The game servers keep running.
+func (m *Manager) Close() {
+	done := make(chan struct{})
+	go func() { m.tasks.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+	m.cancel()
+	<-done
+}
+
+// begin takes the server for one task. Every change to a container goes through here, so two never overlap.
+func (m *Manager) begin(id, what string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.doing[id] != "" {
+		return ErrBusy
+	}
+	m.doing[id] = what
+	delete(m.failed, id)
+	return nil
+}
+
+func (m *Manager) end(id string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		m.failed[id] = err.Error()
+	}
+	delete(m.doing, id)
+}
+
+// background runs fn as the server's only task and returns without waiting for it.
+func (m *Manager) background(id, what string, fn func(ctx context.Context) error) error {
+	if err := m.begin(id, what); err != nil {
+		return err
+	}
+	m.tasks.Go(func() {
+		err := fn(m.ctx)
+		if err != nil {
+			slog.Error("game server", "id", id, "doing", what, "err", err)
+		}
+		m.end(id, err)
+	})
+	return nil
+}
+
+// Status is a server and how it is right now.
+type Status struct {
+	store.Server
+	// State is stopped, starting, running, unhealthy or crashing, or the task under way: preparing, stopping,
+	// deleting…
+	State string `json:"state"`
+	// Problem says what went wrong, or is empty.
+	Problem string `json:"problem"`
+}
+
+// status asks Docker, which is the only one that knows: a server can also stop by itself or with the machine.
+func (m *Manager) status(ctx context.Context, s store.Server) Status {
+	out := Status{Server: s, State: "stopped"}
+	c, err := m.docker.Inspect(ctx, containerName(s.ID))
+	switch {
+	case errors.Is(err, docker.ErrNoContainer):
+	case err != nil:
+		slog.Error("inspect a server", "id", s.ID, "err", err)
+		out.State, out.Problem = "unknown", "Docker does not answer"
+	case c.State == "restarting" || c.State == "running" && c.Restarts > 0 && c.Health != "healthy":
+		out.State, out.Problem = "crashing", "It closes while starting. The console says why."
+		if c.OOMKilled || c.ExitCode == 137 {
+			out.Problem = "It ran out of memory. Give it more in its settings."
+		}
+	case c.State == "running" && c.Health == "healthy":
+		out.State = "running"
+	case c.State == "running" && c.Health == "unhealthy":
+		out.State, out.Problem = "unhealthy", "It is on but does not answer players."
+	case c.State == "running":
+		out.State = "starting"
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if what := m.doing[s.ID]; what != "" {
+		out.State, out.Problem = what, ""
+	} else if why := m.failed[s.ID]; why != "" {
+		out.Problem = why
+	}
+	return out
+}
+
+func (m *Manager) List(ctx context.Context) ([]Status, error) {
+	servers, err := m.store.Servers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Status, len(servers))
+	var wg sync.WaitGroup
+	for i, s := range servers {
+		wg.Go(func() { out[i] = m.status(ctx, s) })
+	}
+	wg.Wait()
+	return out, nil
+}
+
+func (m *Manager) Get(ctx context.Context, id string) (Status, error) {
+	s, err := m.store.Server(ctx, id)
+	if err != nil {
+		return Status{}, err
+	}
+	return m.status(ctx, s), nil
+}
+
+func (m *Manager) Versions(ctx context.Context, software string) ([]string, error) {
+	return m.catalog.Versions(ctx, software)
+}
+
+var nameRule = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$`)
+
+func (m *Manager) check(name string, memoryMB, maxPlayers int) error {
+	switch {
+	case !nameRule.MatchString(name):
+		return invalid("the name can have up to 40 letters, numbers, spaces, dots and dashes")
+	case memoryMB < 1024 || memoryMB > m.cfg.MaxMemoryMB:
+		return invalid("memory goes from 1024 to %d MB", m.cfg.MaxMemoryMB)
+	case maxPlayers < 1 || maxPlayers > 1000:
+		return invalid("players go from 1 to 1000")
+	}
+	return nil
+}
+
+func (m *Manager) checkVersion(ctx context.Context, software, version string) error {
+	versions, err := m.catalog.Versions(ctx, software)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(versions, version) {
+		return invalid("%s has no version %s", software, version)
+	}
+	return nil
+}
+
+// Create saves a server. Nothing runs until Start.
+func (m *Manager) Create(ctx context.Context, in store.NewServer) (Status, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	if err := m.check(in.Name, in.MemoryMB, in.MaxPlayers); err != nil {
+		return Status{}, err
+	}
+	if err := m.checkVersion(ctx, in.Software, in.Version); err != nil {
+		return Status{}, err
+	}
+	s, err := m.store.CreateServer(ctx, in, m.cfg.FirstPort, m.cfg.LastPort)
+	if err != nil {
+		return Status{}, err
+	}
+	return m.status(ctx, s), nil
+}
+
+// Update changes the settings. They take effect the next time the server starts.
+func (m *Manager) Update(ctx context.Context, id string, p store.ServerPatch) (Status, error) {
+	s, err := m.store.Server(ctx, id)
+	if err != nil {
+		return Status{}, err
+	}
+	name, memory, players := s.Name, s.MemoryMB, s.MaxPlayers
+	if p.Name != nil {
+		*p.Name = strings.TrimSpace(*p.Name)
+		name = *p.Name
+	}
+	if p.MemoryMB != nil {
+		memory = *p.MemoryMB
+	}
+	if p.MaxPlayers != nil {
+		players = *p.MaxPlayers
+	}
+	if err := m.check(name, memory, players); err != nil {
+		return Status{}, err
+	}
+	if p.Address != nil {
+		*p.Address = strings.TrimSpace(*p.Address)
+		if len(*p.Address) > 253 || strings.ContainsAny(*p.Address, " \t\n/") {
+			return Status{}, invalid("the address is a name or an IP, with its port if it has one")
+		}
+	}
+	if p.Version != nil && *p.Version != s.Version {
+		if compareVersions(*p.Version, s.Version) < 0 {
+			return Status{}, invalid("going back from %s to %s would break the world: restore a backup instead", s.Version, *p.Version)
+		}
+		if err := m.checkVersion(ctx, s.Software, *p.Version); err != nil {
+			return Status{}, err
+		}
+	}
+	if s, err = m.store.UpdateServer(ctx, id, p); err != nil {
+		return Status{}, err
+	}
+	return m.status(ctx, s), nil
+}
+
+// Start makes the server's container again, with its settings of now, and starts it.
+func (m *Manager) Start(ctx context.Context, id string) error {
+	if _, err := m.store.Server(ctx, id); err != nil {
+		return err
+	}
+	return m.background(id, "preparing", func(ctx context.Context) error {
+		c, err := m.docker.Inspect(ctx, containerName(id))
+		if err != nil && !errors.Is(err, docker.ErrNoContainer) {
+			return err
+		}
+		if c.State == "running" {
+			return nil
+		}
+		// Read here and not before, so that the last change to the settings counts
+		s, err := m.store.Server(ctx, id)
+		if err != nil {
+			return err
+		}
+		return m.run(ctx, s)
+	})
+}
+
+// run is the body of Start, for tasks that already hold the server.
+func (m *Manager) run(ctx context.Context, s store.Server) error {
+	spec := minecraftSpec(s, m.cfg)
+	if err := m.docker.EnsureImage(ctx, spec.Image); err != nil {
+		return fmt.Errorf("download %s: %w", spec.Image, err)
+	}
+	if err := m.docker.EnsureNetwork(ctx, spec.Network); err != nil {
+		return fmt.Errorf("make the network: %w", err)
+	}
+	if err := m.docker.CreateVolume(ctx, s.Volume, s.ID); err != nil {
+		return fmt.Errorf("make the volume: %w", err)
+	}
+	if err := m.docker.Remove(ctx, spec.Name); err != nil {
+		return fmt.Errorf("remove the old container: %w", err)
+	}
+	if err := m.docker.Create(ctx, spec); err != nil {
+		return fmt.Errorf("make the container: %w", err)
+	}
+	if err := m.docker.Start(ctx, spec.Name); err != nil {
+		return fmt.Errorf("start: %w", err)
+	}
+	return nil
+}
+
+// Stop lets the server save its world and end.
+func (m *Manager) Stop(ctx context.Context, id string) error {
+	if _, err := m.store.Server(ctx, id); err != nil {
+		return err
+	}
+	return m.background(id, "stopping", func(ctx context.Context) error {
+		return m.docker.Stop(ctx, containerName(id), stopWait)
+	})
+}
+
+// Delete removes a server with its world.
+func (m *Manager) Delete(ctx context.Context, id string) error {
+	s, err := m.store.Server(ctx, id)
+	if err != nil {
+		return err
+	}
+	return m.background(id, "deleting", func(ctx context.Context) error {
+		if err := m.docker.Remove(ctx, containerName(id)); err != nil {
+			return err
+		}
+		if err := m.docker.RemoveVolume(ctx, s.Volume); err != nil {
+			return err
+		}
+		return m.store.DeleteServer(ctx, id)
+	})
+}

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/Thrashy190/respawn/internal/config"
+	"github.com/Thrashy190/respawn/internal/docker"
+	"github.com/Thrashy190/respawn/internal/games"
 	"github.com/Thrashy190/respawn/internal/server"
 	"github.com/Thrashy190/respawn/internal/store"
 )
@@ -86,9 +88,21 @@ func serve() error {
 		return err
 	}
 
+	dock, err := docker.New()
+	if err != nil {
+		return fmt.Errorf("Docker: %w", err)
+	}
+	if err := dock.Ping(ctx); err != nil {
+		return fmt.Errorf("can't reach Docker: check DOCKER_HOST: %w", err)
+	}
+	manager := games.NewManager(st, dock, games.NewCatalog(), games.Config{
+		Bind: cfg.GameBind, FirstPort: cfg.FirstPort, LastPort: cfg.LastPort, MaxMemoryMB: cfg.MaxMemoryMB, Network: "respawn-games",
+	})
+	defer manager.Close()
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.NewRouter(st, auth),
+		Handler:           server.NewRouter(st, auth, manager),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errs := make(chan error, 1)

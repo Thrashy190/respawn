@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Thrashy190/respawn/internal/games"
 	"github.com/Thrashy190/respawn/internal/store"
 )
 
@@ -28,6 +29,7 @@ type Store interface {
 
 type handlers struct {
 	store Store
+	games *games.Manager
 }
 
 // maxBody caps what a request may send.
@@ -35,7 +37,7 @@ const maxBody = 1 << 20
 
 // NewRouter builds the handler that answers every request. Everything but the health check and signing in needs a
 // session.
-func NewRouter(st Store, a *Auth) http.Handler {
+func NewRouter(st Store, a *Auth, g *games.Manager) http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	// Gin believes every X-Forwarded-For by default; only the proxies in the settings are believed here
@@ -44,7 +46,7 @@ func NewRouter(st Store, a *Auth) http.Handler {
 	}
 	r.Use(logRequests(), gin.Recovery(), secureHeaders)
 
-	h := &handlers{store: st}
+	h := &handlers{store: st, games: g}
 	open := r.Group("/api", limitBody)
 	open.GET("/health", h.health)
 	open.GET("/session", a.session)
@@ -56,7 +58,15 @@ func NewRouter(st Store, a *Auth) http.Handler {
 	r.GET("/auth/oidc/callback", a.ssoCallback)
 
 	api := open.Group("", a.requireUser)
-	api.GET("/servers", h.servers)
+	api.GET("/versions", h.versions)
+	api.GET("/servers", h.listServers)
+	api.POST("/servers", h.createServer)
+	one := api.Group("/servers/:id")
+	one.GET("", h.server)
+	one.PATCH("", h.updateServer)
+	one.DELETE("", h.deleteServer)
+	one.POST("/start", h.startServer)
+	one.POST("/stop", h.stopServer)
 
 	r.NoRoute(func(c *gin.Context) { c.JSON(http.StatusNotFound, gin.H{"error": "not found"}) })
 
@@ -75,8 +85,6 @@ func (h *handlers) health(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-func (h *handlers) servers(c *gin.Context) { c.JSON(http.StatusOK, []store.Server{}) }
-
 // bind reads the request's JSON into v, or answers 400.
 func bind(c *gin.Context, v any) bool {
 	if err := c.ShouldBindJSON(v); err != nil {
@@ -89,7 +97,12 @@ func bind(c *gin.Context, v any) bool {
 // fail answers with the status that matches err. An unexpected error goes to the log, not to the browser.
 func fail(c *gin.Context, err error) {
 	status := http.StatusInternalServerError
+	var wrong *games.InvalidError
 	switch {
+	case errors.As(err, &wrong):
+		status = http.StatusBadRequest
+	case errors.Is(err, games.ErrBusy), errors.Is(err, store.ErrNoPorts):
+		status = http.StatusConflict
 	case errors.Is(err, store.ErrNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, store.ErrConflict):

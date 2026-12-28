@@ -1,0 +1,187 @@
+// Package docker is the only one that talks to Docker, and it can do little: run the containers Respawn describes
+// and reach them by name. Whoever controls Docker controls the machine, so nothing here takes a request's data as is.
+package docker
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"strconv"
+	"time"
+
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
+)
+
+// ErrNoContainer means there is no container with that name.
+var ErrNoContainer = errors.New("no such container")
+
+// Label marks what Respawn made in Docker, with the id of the server it belongs to.
+const Label = "respawn.server"
+
+// Client talks to the Docker at DOCKER_HOST, or to the usual socket.
+type Client struct{ api *client.Client }
+
+func New() (*Client, error) {
+	api, err := client.New(client.FromEnv)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{api: api}, nil
+}
+
+// Ping checks that Docker answers.
+func (c *Client) Ping(ctx context.Context) error {
+	_, err := c.api.Ping(ctx, client.PingOptions{})
+	return err
+}
+
+// Spec describes a container to create.
+type Spec struct {
+	Name     string
+	ServerID string
+	Image    string
+	Env      []string
+	Network  string
+	// Volume is mounted at Mount.
+	Volume string
+	Mount  string
+	// HostIP and HostPort are where Port, inside the container, is reached.
+	HostIP   netip.Addr
+	HostPort int
+	Port     int
+	// MemoryMB is the most memory everything in the container can use.
+	MemoryMB int
+}
+
+// Container is what Docker says about one.
+type Container struct {
+	// State is created, running, restarting, exited…
+	State string
+	// Health is starting, healthy or unhealthy, or "" before the first check.
+	Health    string
+	ExitCode  int
+	OOMKilled bool
+	Restarts  int
+}
+
+// EnsureImage downloads an image unless it is already here.
+func (c *Client) EnsureImage(ctx context.Context, ref string) error {
+	_, err := c.api.ImageInspect(ctx, ref)
+	if err == nil || !errdefs.IsNotFound(err) {
+		return err
+	}
+	res, err := c.api.ImagePull(ctx, ref, client.ImagePullOptions{})
+	if err != nil {
+		return err
+	}
+	defer res.Close()
+	return res.Wait(ctx)
+}
+
+// EnsureNetwork creates a network whose containers reach the internet but not each other.
+func (c *Client) EnsureNetwork(ctx context.Context, name string) error {
+	_, err := c.api.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+	if err == nil || !errdefs.IsNotFound(err) {
+		return err
+	}
+	_, err = c.api.NetworkCreate(ctx, name, client.NetworkCreateOptions{
+		Driver:  "bridge",
+		Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"},
+	})
+	if errdefs.IsConflict(err) {
+		return nil // another server made it a moment ago
+	}
+	return err
+}
+
+// Create makes a container without starting it. Docker starts it again after a crash or a reboot, until Stop.
+func (c *Client) Create(ctx context.Context, s Spec) error {
+	port, err := network.ParsePort(strconv.Itoa(s.Port) + "/tcp")
+	if err != nil {
+		return err
+	}
+	limit := int64(s.MemoryMB) << 20
+	pids := int64(1024)
+	_, err = c.api.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name: s.Name,
+		Config: &container.Config{
+			Image:        s.Image,
+			Env:          s.Env,
+			ExposedPorts: network.PortSet{port: {}},
+			Labels:       map[string]string{Label: s.ServerID},
+		},
+		HostConfig: &container.HostConfig{
+			NetworkMode:   container.NetworkMode(s.Network),
+			PortBindings:  network.PortMap{port: {{HostIP: s.HostIP, HostPort: strconv.Itoa(s.HostPort)}}},
+			Mounts:        []mount.Mount{{Type: mount.TypeVolume, Source: s.Volume, Target: s.Mount}},
+			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
+			LogConfig:     container.LogConfig{Type: "json-file", Config: map[string]string{"max-size": "10m", "max-file": "3"}},
+			// Mods are other people's code. The image starts as root to hand its files to an ordinary user, and needs
+			// only these privileges for that.
+			CapDrop:     []string{"ALL"},
+			CapAdd:      []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"},
+			SecurityOpt: []string{"no-new-privileges"},
+			Resources: container.Resources{
+				Memory:     limit,
+				MemorySwap: limit, // the same as Memory: no swap, which makes a game stutter
+				PidsLimit:  &pids,
+			},
+		},
+	})
+	return err
+}
+
+func (c *Client) Start(ctx context.Context, name string) error {
+	_, err := c.api.ContainerStart(ctx, name, client.ContainerStartOptions{})
+	return err
+}
+
+// Stop asks a container to end and kills it after wait. One that does not exist is already stopped.
+func (c *Client) Stop(ctx context.Context, name string, wait time.Duration) error {
+	seconds := int(wait.Seconds())
+	_, err := c.api.ContainerStop(ctx, name, client.ContainerStopOptions{Timeout: &seconds})
+	return ignoreNotFound(err)
+}
+
+// Remove deletes a container, not its volume.
+func (c *Client) Remove(ctx context.Context, name string) error {
+	_, err := c.api.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
+	return ignoreNotFound(err)
+}
+
+func (c *Client) Inspect(ctx context.Context, name string) (Container, error) {
+	res, err := c.api.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+	if errdefs.IsNotFound(err) {
+		return Container{}, ErrNoContainer
+	}
+	if err != nil {
+		return Container{}, err
+	}
+	st := res.Container.State
+	out := Container{State: string(st.Status), ExitCode: st.ExitCode, OOMKilled: st.OOMKilled, Restarts: res.Container.RestartCount}
+	if st.Health != nil {
+		out.Health = string(st.Health.Status)
+	}
+	return out, nil
+}
+
+func (c *Client) CreateVolume(ctx context.Context, name, serverID string) error {
+	_, err := c.api.VolumeCreate(ctx, client.VolumeCreateOptions{Name: name, Labels: map[string]string{Label: serverID}})
+	return err
+}
+
+func (c *Client) RemoveVolume(ctx context.Context, name string) error {
+	_, err := c.api.VolumeRemove(ctx, name, client.VolumeRemoveOptions{})
+	return ignoreNotFound(err)
+}
+
+func ignoreNotFound(err error) error {
+	if errdefs.IsNotFound(err) {
+		return nil
+	}
+	return err
+}

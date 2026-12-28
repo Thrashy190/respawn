@@ -4,6 +4,9 @@ VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
 -include .env
 export
 
+# The Docker that the docker command uses, rootless included
+DOCKER_HOST ?= $(shell docker context inspect -f '{{.Endpoints.docker.Host}}' 2>/dev/null)
+
 RESPAWN_TEST_DATABASE_URL ?= $(DATABASE_URL)
 
 .PHONY: build run db psql test check

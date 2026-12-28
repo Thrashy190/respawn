@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Thrashy190/respawn/internal/config"
+	"github.com/Thrashy190/respawn/internal/games"
 	"github.com/Thrashy190/respawn/internal/store/storetest"
 )
 
@@ -49,7 +50,7 @@ func start(t *testing.T) (*Auth, client) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(NewRouter(st, a))
+	srv := httptest.NewServer(NewRouter(st, a, games.NewManager(st, nil, games.NewCatalog(), games.Config{})))
 	t.Cleanup(srv.Close)
 	return a, newBrowser(t, srv.URL)
 }
