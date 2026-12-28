@@ -220,7 +220,7 @@ func (m *Manager) restore(ctx context.Context, id string, b store.Backup) error 
 		return err
 	}
 	defer f.Close()
-	if err := m.docker.Stop(ctx, name, stopWait); err != nil {
+	if err := m.halt(ctx, name); err != nil {
 		return err
 	}
 	if c.State != "" {

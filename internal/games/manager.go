@@ -476,8 +476,25 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		return m.docker.Stop(ctx, s.Container, stopWait)
+		return m.halt(ctx, s.Container)
 	})
+}
+
+// halt lets the game save its world and ends its container. One that is still starting may not listen to the signal
+// yet, and Docker would then wait for all of stopWait and kill it with its world open: it gets to finish first.
+func (m *Manager) halt(ctx context.Context, container string) error {
+	for limit := time.Now().Add(stopWait); time.Now().Before(limit); {
+		c, err := m.docker.Inspect(ctx, container)
+		if err != nil || c.State != "running" || c.Health != "starting" || c.Restarts > 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return m.docker.Stop(ctx, container, stopWait)
 }
 
 // Delete removes a server with its world and its backups.

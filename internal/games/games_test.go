@@ -251,6 +251,36 @@ func TestLife(t *testing.T) {
 	}
 }
 
+func TestStopWaitsForTheStart(t *testing.T) {
+	m, d := newTestManager(t)
+	ctx := context.Background()
+	s := startedServer(t, m)
+	s, _ = m.Get(ctx, s.ID)
+	d.set(s.Container, docker.Container{State: "running", Health: "starting"})
+	if err := m.Stop(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if c, _ := d.Inspect(ctx, s.Container); c.State != "running" {
+		t.Errorf("stopped while it was starting: %s", c.State)
+	}
+	d.set(s.Container, docker.Container{State: "running", Health: "healthy"})
+	m.tasks.Wait()
+	if got, _ := m.Get(ctx, s.ID); got.State != "stopped" {
+		t.Errorf("once ready it is %s", got.State)
+	}
+	// One that keeps crashing never gets ready
+	d.set(s.Container, docker.Container{State: "running", Health: "starting", Restarts: 2})
+	began := time.Now()
+	if err := m.Stop(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.tasks.Wait()
+	if took := time.Since(began); took > 900*time.Millisecond {
+		t.Errorf("a crashing server took %s to stop", took)
+	}
+}
+
 func TestFailuresAreShown(t *testing.T) {
 	m, d := newTestManager(t)
 	ctx := context.Background()
