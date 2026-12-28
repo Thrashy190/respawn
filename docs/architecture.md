@@ -19,6 +19,7 @@ web                the web app (React, TypeScript, Vite), embedded by embed.go
 
 - **Docker says what state a server is in; the database never does.** A state kept in two places ends up wrong after a crash or a restart of the machine.
 - **The container is made again on every start**, from the settings in the database. The world is in a volume, so changing the memory or the version is changing a row and starting again.
+- **A container is called `respawn-minecraft-<server>-<id>`**, so it is easy to tell apart in `docker ps`. A renamed server gets its new name at the next start. The label `respawn.server` marks them all.
 - **Long work runs in the background.** Starting can mean a download of several hundred megabytes. The API answers `202`, and the panel asks for the state until it is done. Only one such task runs per server; a second one is refused.
 - **Commands go through `docker exec rcon-cli`**, so the remote console is never on a network.
 - **A backup asks the game to write everything down and stop saving**, copies the volume, and turns saving on again whatever happened. People can keep playing.

@@ -19,7 +19,11 @@ var ErrNotRunning = errors.New("the server is not running")
 func (m *Manager) rcon(ctx context.Context, id string, command ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := m.docker.Exec(ctx, containerName(id), append([]string{"rcon-cli", "--"}, command...)...)
+	s, err := m.store.Server(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	out, err := m.docker.Exec(ctx, s.Container, append([]string{"rcon-cli", "--"}, command...)...)
 	if errors.Is(err, docker.ErrNoContainer) {
 		return "", ErrNotRunning
 	}
@@ -53,13 +57,14 @@ func (m *Manager) Command(ctx context.Context, id, command string) (string, erro
 
 // Console writes the server's log to w, and keeps writing until ctx ends, the server stops or Respawn does.
 func (m *Manager) Console(ctx context.Context, id string, w io.Writer) error {
-	if _, err := m.store.Server(ctx, id); err != nil {
+	s, err := m.store.Server(ctx, id)
+	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(m.watch, cancel)()
-	return m.docker.Logs(ctx, containerName(id), 300, w)
+	return m.docker.Logs(ctx, s.Container, 300, w)
 }
 
 // CloseConsoles ends every Console.

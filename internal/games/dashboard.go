@@ -48,7 +48,7 @@ func (m *Manager) Dashboard(ctx context.Context) (Dashboard, error) {
 	for _, s := range servers {
 		wg.Go(func() {
 			// Docker measures for a second: asking for all at once keeps the whole answer at a second
-			u, err := m.docker.Usage(ctx, containerName(s.ID))
+			u, err := m.docker.Usage(ctx, s.Container)
 			if err != nil {
 				if !errors.Is(err, docker.ErrNoContainer) && ctx.Err() == nil {
 					slog.Warn("measure a server", "id", s.ID, "err", err)

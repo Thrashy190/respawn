@@ -53,6 +53,7 @@ type Store interface {
 	Server(ctx context.Context, id string) (store.Server, error)
 	CreateServer(ctx context.Context, in store.NewServer, firstPort, lastPort int) (store.Server, error)
 	UpdateServer(ctx context.Context, id string, p store.ServerPatch) (store.Server, error)
+	SetContainer(ctx context.Context, id, container string) error
 	DeleteServer(ctx context.Context, id string) error
 
 	Players(ctx context.Context, serverID string) ([]store.Player, error)
@@ -183,7 +184,7 @@ type Status struct {
 // status asks Docker, which is the only one that knows: a server can also stop by itself or with the machine.
 func (m *Manager) status(ctx context.Context, s store.Server) Status {
 	out := Status{Server: s, State: "stopped"}
-	c, err := m.docker.Inspect(ctx, containerName(s.ID))
+	c, err := m.docker.Inspect(ctx, s.Container)
 	switch {
 	case errors.Is(err, docker.ErrNoContainer):
 	case err != nil:
@@ -332,17 +333,17 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		return err
 	}
 	return m.background(id, "preparing", func(ctx context.Context) error {
-		c, err := m.docker.Inspect(ctx, containerName(id))
+		// Read here and not before, so that the last change to the settings counts
+		s, err := m.store.Server(ctx, id)
+		if err != nil {
+			return err
+		}
+		c, err := m.docker.Inspect(ctx, s.Container)
 		if err != nil && !errors.Is(err, docker.ErrNoContainer) {
 			return err
 		}
 		if c.State == "running" {
 			return nil
-		}
-		// Read here and not before, so that the last change to the settings counts
-		s, err := m.store.Server(ctx, id)
-		if err != nil {
-			return err
 		}
 		return m.run(ctx, s)
 	})
@@ -363,6 +364,16 @@ func (m *Manager) spec(ctx context.Context, s store.Server) (docker.Spec, error)
 
 // run is the body of Start, for tasks that already hold the server.
 func (m *Manager) run(ctx context.Context, s store.Server) error {
+	if name := containerName(s); name != s.Container {
+		// The server was renamed. The old container goes first: once its name is forgotten nobody would remove it
+		if err := m.docker.Remove(ctx, s.Container); err != nil {
+			return fmt.Errorf("remove the old container: %w", err)
+		}
+		if err := m.store.SetContainer(ctx, s.ID, name); err != nil {
+			return err
+		}
+		s.Container = name
+	}
 	spec, err := m.spec(ctx, s)
 	if err != nil {
 		return err
@@ -394,18 +405,25 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 		return err
 	}
 	return m.background(id, "stopping", func(ctx context.Context) error {
-		return m.docker.Stop(ctx, containerName(id), stopWait)
+		s, err := m.store.Server(ctx, id)
+		if err != nil {
+			return err
+		}
+		return m.docker.Stop(ctx, s.Container, stopWait)
 	})
 }
 
 // Delete removes a server with its world and its backups.
 func (m *Manager) Delete(ctx context.Context, id string) error {
-	s, err := m.store.Server(ctx, id)
-	if err != nil {
+	if _, err := m.store.Server(ctx, id); err != nil {
 		return err
 	}
 	return m.background(id, "deleting", func(ctx context.Context) error {
-		if err := m.docker.Remove(ctx, containerName(id)); err != nil {
+		s, err := m.store.Server(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := m.docker.Remove(ctx, s.Container); err != nil {
 			return err
 		}
 		if err := m.docker.RemoveVolume(ctx, s.Volume); err != nil {

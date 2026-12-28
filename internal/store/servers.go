@@ -22,6 +22,7 @@ type Server struct {
 	Port       int       `json:"port"`
 	Address    string    `json:"address"`
 	Volume     string    `json:"-"`
+	Container  string    `json:"-"`
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
@@ -44,7 +45,7 @@ type ServerPatch struct {
 }
 
 // In the order of Server's fields: RowToStructByPos matches them by position.
-const serverColumns = `id::text, name, software, version, memory_mb, max_players, port, address, volume, created_at`
+const serverColumns = `id::text, name, software, version, memory_mb, max_players, port, address, volume, container, created_at`
 
 func (s *Store) oneServer(ctx context.Context, sql string, args ...any) (Server, error) {
 	rows, err := s.pool.Query(ctx, sql, args...)
@@ -68,8 +69,8 @@ func (s *Store) CreateServer(ctx context.Context, in NewServer, firstPort, lastP
 	}
 	// Two people creating at once may pick the same port: the UNIQUE constraint refuses the second
 	return s.oneServer(ctx, `WITH new AS (SELECT gen_random_uuid() AS id)
-		INSERT INTO servers (id, name, software, version, memory_mb, max_players, port, volume)
-		SELECT id, $1, $2, $3, $4, $5, $6, 'respawn-' || id FROM new
+		INSERT INTO servers (id, name, software, version, memory_mb, max_players, port, volume, container)
+		SELECT id, $1, $2, $3, $4, $5, $6, 'respawn-' || id, 'respawn-' || id FROM new
 		RETURNING `+serverColumns, in.Name, in.Software, in.Version, in.MemoryMB, in.MaxPlayers, *port)
 }
 
@@ -94,6 +95,12 @@ func (s *Store) UpdateServer(ctx context.Context, id string, p ServerPatch) (Ser
 			max_players = coalesce($5, max_players),
 			address     = coalesce($6, address)
 		WHERE id = $1 RETURNING `+serverColumns, id, p.Name, p.Version, p.MemoryMB, p.MaxPlayers, p.Address)
+}
+
+// SetContainer keeps the name of the server's container.
+func (s *Store) SetContainer(ctx context.Context, id, container string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE servers SET container = $2 WHERE id = $1`, id, container)
+	return translate(err)
 }
 
 func (s *Store) DeleteServer(ctx context.Context, id string) error {

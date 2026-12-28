@@ -219,7 +219,7 @@ func TestLife(t *testing.T) {
 	if s, _ = m.Get(ctx, s.ID); s.State != "running" {
 		t.Errorf("after starting it is %s", s.State)
 	}
-	spec := d.specs[containerName(s.ID)]
+	spec := d.specs[containerName(s.Server)]
 	if spec.MemoryMB != 2048+overheadMB || spec.HostPort != 25565 || !slices.Contains(spec.Env, "ONLINE_MODE=TRUE") {
 		t.Errorf("odd container: %+v", spec)
 	}
@@ -252,7 +252,7 @@ func TestFailuresAreShown(t *testing.T) {
 		t.Errorf("state %s, problem %q", s.State, s.Problem)
 	}
 
-	d.set(containerName(s.ID), docker.Container{State: "restarting", ExitCode: 137})
+	d.set(containerName(s.Server), docker.Container{State: "restarting", ExitCode: 137})
 	d.createErr = nil
 	m.failed = map[string]string{}
 	if s, _ = m.Get(ctx, s.ID); s.State != "crashing" || !strings.Contains(s.Problem, "memory") {
@@ -412,7 +412,7 @@ func TestBackupAndRestore(t *testing.T) {
 	if d.volumes[before.Volume] || !d.volumes[got.Volume] {
 		t.Errorf("volumes = %v", d.volumes)
 	}
-	r := tar.NewReader(bytes.NewReader(d.imported[containerName(s.ID)]))
+	r := tar.NewReader(bytes.NewReader(d.imported[containerName(s.Server)]))
 	h, err := r.Next()
 	if err != nil || h.Name != "data/world/level.dat" {
 		t.Fatalf("the first file restored is %+v, %v", h, err)
@@ -506,7 +506,7 @@ func TestDashboard(t *testing.T) {
 	if _, err := m.Create(ctx, in); err != nil {
 		t.Fatal(err)
 	}
-	d.set(containerName(on.ID), docker.Container{State: "running", Health: "healthy"})
+	d.set(on.Container, docker.Container{State: "running", Health: "healthy"})
 	if err := m.store.CreateBackup(ctx, store.Backup{ID: uuid.NewString(), ServerID: on.ID, Version: "1", SizeBytes: 7}); err != nil {
 		t.Fatal(err)
 	}
@@ -529,5 +529,36 @@ func TestReadMeminfo(t *testing.T) {
 	total, used := readMeminfo(strings.NewReader("MemTotal:  1000 kB\nMemFree:  100 kB\nMemAvailable:  600 kB\n"))
 	if total != 1000*1024 || used != 400*1024 {
 		t.Errorf("total %d, used %d", total, used)
+	}
+}
+
+func TestContainerFollowsTheServersName(t *testing.T) {
+	m, d := newTestManager(t)
+	ctx := context.Background()
+	s, err := m.Create(ctx, newServer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restart := func() {
+		t.Helper()
+		if err := m.Start(ctx, s.ID); err != nil {
+			t.Fatal(err)
+		}
+		m.tasks.Wait()
+	}
+	restart()
+	name := "Mundo de Ñandú 2"
+	if _, err := m.Update(ctx, s.ID, store.ServerPatch{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	// Still on, in the container with its old name
+	if err := m.Stop(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.tasks.Wait()
+	restart()
+	want := "respawn-minecraft-mundo-de-and-2-" + s.ID[:4]
+	if len(d.containers) != 1 || d.containers[want].State != "running" {
+		t.Errorf("containers = %+v, want only %s", d.containers, want)
 	}
 }

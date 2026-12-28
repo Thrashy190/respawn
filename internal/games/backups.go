@@ -57,7 +57,12 @@ func (m *Manager) CreateBackup(ctx context.Context, id string) error {
 }
 
 func (m *Manager) backup(ctx context.Context, s store.Server, automatic bool) error {
-	name := containerName(s.ID)
+	// Read again: a start since the caller read it may have given the container a new name
+	s, err := m.store.Server(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	name := s.Container
 	c, err := m.docker.Inspect(ctx, name)
 	if errors.Is(err, docker.ErrNoContainer) {
 		return invalid("there is nothing to back up until the server starts once")
@@ -195,7 +200,7 @@ func (m *Manager) restore(ctx context.Context, id string, b store.Backup) error 
 	if err != nil {
 		return err
 	}
-	name := containerName(id)
+	name := s.Container
 	c, err := m.docker.Inspect(ctx, name)
 	if err != nil && !errors.Is(err, docker.ErrNoContainer) {
 		return err
@@ -293,7 +298,7 @@ func (m *Manager) backUpDue(ctx context.Context) {
 		return
 	}
 	for _, s := range servers {
-		c, err := m.docker.Inspect(ctx, containerName(s.ID))
+		c, err := m.docker.Inspect(ctx, s.Container)
 		if err != nil || c.State != "running" || c.Health != "healthy" {
 			continue // off since its last backup, or not ready
 		}

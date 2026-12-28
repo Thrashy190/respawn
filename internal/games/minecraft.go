@@ -2,6 +2,7 @@ package games
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -17,7 +18,17 @@ const (
 	dataDir    = "/data"
 )
 
-func containerName(id string) string { return "respawn-" + id }
+var notInNames = regexp.MustCompile(`[^a-z0-9]+`)
+
+// containerName is what the server's container is called in Docker's lists: respawn-minecraft-survival-7b5a. The start
+// of the id keeps apart two servers whose names read the same there, even of two Respawns on one Docker.
+func containerName(s store.Server) string {
+	name := strings.Trim(notInNames.ReplaceAllString(strings.ToLower(s.Name), "-"), "-")
+	if name != "" {
+		name += "-"
+	}
+	return "respawn-minecraft-" + name + s.ID[:4]
+}
 
 // parseVersion reads "1.21.11" or "26.4" as numbers. ok is false for snapshots and anything else.
 func parseVersion(v string) (out [3]int, ok bool) {
@@ -76,7 +87,7 @@ func minecraftSpec(s store.Server, players []store.Player, mods []store.Mod, cfg
 		projects = append(projects, mod.ProjectID+":alpha+")
 	}
 	return docker.Spec{
-		Name:     containerName(s.ID),
+		Name:     s.Container,
 		ServerID: s.ID,
 		Image:    image + ":" + javaFor(s.Version),
 		Env: []string{
