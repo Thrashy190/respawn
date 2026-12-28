@@ -19,7 +19,7 @@ The Go tests use the database that `make db` starts, each in a schema of its own
 
 - **Code, comments, commit messages, docs and the interface are in English.**
 - **Tests must pass offline and without starting game servers.** `internal/games` has a fake Docker and a fake catalogue.
-- **Try changes to `internal/docker` and `internal/games/minecraft.go` with a real server** too: the fake one accepts anything.
+- **Try changes to `internal/docker` and `internal/games/minecraft` with a real server** too: the fake one accepts anything.
 - **Do not commit secrets or personal data.** `.env` is git-ignored.
 - **A bug fix comes with a test** that names the real case it came from.
 - **Update the docs in the same change** as the behaviour they describe.

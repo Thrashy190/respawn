@@ -10,7 +10,7 @@ Run game servers for your friends on your own machine, from a web page. Minecraf
 [![Release](https://img.shields.io/github/v/release/Thrashy190/respawn)](https://github.com/Thrashy190/respawn/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Quick start](#quick-start) · [Configuration](docs/configuration.md) · [Deployment](docs/deployment.md) · [Architecture](docs/architecture.md)
+[Quick start](#quick-start) · [Configuration](docs/configuration.md) · [Deployment](docs/deployment.md) · [Signing in](docs/authentication.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -58,6 +58,10 @@ The log shows a setup code. Open <http://127.0.0.1:8080> on that machine, write 
 
 > [!WARNING]
 > Respawn controls Docker, so **whoever controls the panel controls that Docker and everything in it**. Read [SECURITY.md](SECURITY.md) before you put it on a machine with other things.
+
+## Configuration
+
+Settings go in `.env`, next to `docker-compose.yml`; only `POSTGRES_PASSWORD` is required. [docs/configuration.md](docs/configuration.md) explains each one, and [docs/authentication.md](docs/authentication.md) single sign-on.
 
 ## Updating
 
