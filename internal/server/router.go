@@ -152,6 +152,9 @@ func logRequests() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
+		if c.Request.URL.Path == "/api/health" && c.Writer.Status() == http.StatusOK {
+			return // Docker asks every ten seconds
+		}
 		slog.Info("request",
 			"method", c.Request.Method,
 			"path", c.Request.URL.Path,
