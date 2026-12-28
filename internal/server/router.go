@@ -1,7 +1,8 @@
-// Package server is Respawn's HTTP server
+// Package server is Respawn's HTTP server.
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -9,8 +10,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// Store is what the handlers need from the database.
+type Store interface {
+	Ping(ctx context.Context) error
+}
+
+type handlers struct {
+	store Store
+}
+
 // NewRouter builds the handler that answers every request.
-func NewRouter() http.Handler {
+func NewRouter(st Store) http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	// Gin believes every X-Forwarded-For by default; nil believes none.
@@ -19,12 +29,20 @@ func NewRouter() http.Handler {
 	}
 	r.Use(logRequests(), gin.Recovery())
 
+	h := &handlers{store: st}
 	api := r.Group("/api")
-	api.GET("/health", health)
+	api.GET("/health", h.health)
 	return r
 }
 
-func health(c *gin.Context) {
+func (h *handlers) health(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	defer cancel()
+	if err := h.store.Ping(ctx); err != nil {
+		slog.Error("health check", "err", err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "database unavailable"})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 

@@ -1,3 +1,4 @@
+// respawn: a self-hosted panel for game servers.
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Thrashy190/respawn/internal/config"
 	"github.com/Thrashy190/respawn/internal/server"
+	"github.com/Thrashy190/respawn/internal/store"
 )
 
 // version is set at build time with -ldflags "-X main.version=1.2.3".
@@ -45,9 +47,18 @@ func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	st, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.NewRouter(),
+		Handler:           server.NewRouter(st),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
