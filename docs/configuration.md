@@ -44,6 +44,8 @@ Settings are environment variables. With Docker Compose they go in `.env`, next 
 | `RESPAWN_JOIN_SRV` | `false` | `true` when a DNS record (SRV) tells that port: the panel then leaves it out for the versions that can use it, 26.4 or later |
 | `RESPAWN_ROUTER_ADDR` | `127.0.0.1:25500` | Where the router listens. It cannot be a port of `RESPAWN_PORTS` |
 
+When each server turns off, and whether its players can turn it on, are in its own settings on the panel.
+
 ## Without Compose
 
-The binary reads the same variables, plus `DATABASE_URL` (required), `DOCKER_HOST`, `RESPAWN_ADDR` (default `127.0.0.1:8080`) and `RESPAWN_DATA_DIR` (default `data`), where backups go. `RESPAWN_ROUTES_FILE` (default `routes.json` there) is what the panel writes for `respawn router`.
+The binary reads the same variables, plus `DATABASE_URL` (required), `DOCKER_HOST`, `RESPAWN_ADDR` (default `127.0.0.1:8080`) and `RESPAWN_DATA_DIR` (default `data`), where backups go. `RESPAWN_ROUTES_FILE` (default `routes.json` there) is what the panel writes for `respawn router`, and `RESPAWN_PANEL_URL` (default `http://127.0.0.1:8080`) is where the router asks the panel to turn a server on. Compose sets both.

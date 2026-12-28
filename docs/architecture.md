@@ -25,6 +25,8 @@ web                the web app (React, TypeScript, Vite), embedded by embed.go
 - **Long work runs in the background.** Starting can mean a download of several hundred megabytes. The API answers `202`, and the panel asks for the state until it is done. Only one such task runs per server; a second one is refused.
 - **Commands go through `docker exec`**, so no remote console is ever on a network.
 - **The router runs apart from the panel**, because it is what strangers talk to. It reads one file, which the panel writes after each change, and has neither Docker nor the database. Players stay connected while the panel is updated.
+- **Waking a server is a question to the panel.** When a server is off, the router sends the address and the player's name to `POST /api/wake`, and the panel starts it if that name is on its list. Nobody has proved who they are by then, so starting the server is all it does.
+- **A server that does not say who is playing counts as in use**, so a failure to ask never turns one off with people in it. How long each has been empty is only in memory: after an update of the panel the count starts again.
 - **A backup asks the game to write everything down and stop saving**, copies the volume, and turns saving on again whatever happened. People can keep playing.
 - **A restore fills a new volume and then switches to it.** If it fails halfway, the old world has not been touched. A backup of the world as it was is made first.
 - **Everyone who signs in is an admin.** There are no roles to get wrong, and that is why single sign-on requires a group.

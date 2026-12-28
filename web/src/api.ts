@@ -15,6 +15,10 @@ export type Server = {
   join: string;
   limitMb: number;
   options: Record<string, string>;
+  /** How long it stays on with nobody playing; 0 is for ever. */
+  idleMinutes: number;
+  /** Its players can turn it on by trying to join. */
+  wake: boolean;
   state: string;
   problem: string;
   online: { count: number; names: string[] } | null;

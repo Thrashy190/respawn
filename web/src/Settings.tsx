@@ -10,6 +10,8 @@ export function Settings({ server, onChange }: { server: Server; onChange: () =>
     memory: server.memoryMb / 1024,
     maxPlayers: server.maxPlayers,
     address: server.address,
+    idleMinutes: server.idleMinutes,
+    wake: server.wake,
   });
   const [saved, setSaved] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -62,6 +64,15 @@ export function Settings({ server, onChange }: { server: Server; onChange: () =>
             <input type="number" min={1} max={1000} value={form.maxPlayers} onChange={(e) => set({ maxPlayers: e.target.valueAsNumber })} required />
           </Field>
         </div>
+        <Field label="Turn off when empty (minutes)" hint="It saves the world and turns off after this long with nobody playing. 0 leaves it on. Unlike the rest, it counts at once.">
+          <input type="number" min={0} max={1440} value={form.idleMinutes} onChange={(e) => set({ idleMinutes: e.target.valueAsNumber })} required />
+        </Field>
+        {kind?.edition.byName && server.join && (
+          <label className="check">
+            <input type="checkbox" checked={form.wake} onChange={(e) => set({ wake: e.target.checked })} />
+            Players on its list can turn it on by trying to join
+          </label>
+        )}
         {kind?.edition.options?.map(
           (o) =>
             server.options[o.id] && (

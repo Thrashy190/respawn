@@ -31,6 +31,7 @@ type fakeDocker struct {
 	volumes    map[string]bool
 	hold       chan struct{} // when set, downloading an image waits for it
 	createErr  error
+	nobody     bool              // is playing
 	commands   []string          // what the game was told
 	files      []byte            // the tar Export gives
 	imported   map[string][]byte // container → what Import put in it
@@ -163,7 +164,10 @@ func (c chess) Allow(ctx context.Context, sh Shell, p store.Player, in bool) err
 func (c chess) SetOp(ctx context.Context, sh Shell, p store.Player, op bool) error {
 	return c.say(ctx, sh, map[bool]string{true: "op", false: "deop"}[op], p.Name)
 }
-func (chess) Online(context.Context, Shell) (*Online, error) {
+func (chess) Online(_ context.Context, sh Shell) (*Online, error) {
+	if s, ok := sh.(shell); ok && s.m.docker.(*fakeDocker).nobody {
+		return &Online{}, nil
+	}
 	return &Online{Count: 1, Names: []string{"Ada"}}, nil
 }
 func (chess) Refuse(name string) error {
@@ -394,7 +398,7 @@ func TestAddresses(t *testing.T) {
 	if s.Join != "my-world.play.example.com:9000" {
 		t.Errorf("join = %s: this version needs the port", s.Join)
 	}
-	if want := `{"my-world.play.example.com":{"name":"MyWorld","address":"127.0.0.1:25565"}}`; routes() != want {
+	if want := `{"my-world.play.example.com":{"name":"MyWorld","address":"127.0.0.1:25565","wake":true}}`; routes() != want {
 		t.Errorf("routes = %s", routes())
 	}
 	in.Name = "my-world"

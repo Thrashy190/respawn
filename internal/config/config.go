@@ -61,6 +61,8 @@ type Router struct {
 	RouterAddr string
 	// RoutesFile is where the panel writes which address is whose, and the router reads it.
 	RoutesFile string
+	// PanelURL is where the router asks the panel to turn a server on.
+	PanelURL string
 }
 
 // LoadRouter reads only the router's settings.
@@ -68,6 +70,7 @@ func LoadRouter() Router {
 	return Router{
 		RouterAddr: env("RESPAWN_ROUTER_ADDR", "127.0.0.1:25500"),
 		RoutesFile: env("RESPAWN_ROUTES_FILE", filepath.Join(env("RESPAWN_DATA_DIR", "data"), "routes.json")),
+		PanelURL:   strings.TrimRight(env("RESPAWN_PANEL_URL", "http://127.0.0.1:8080"), "/"),
 	}
 }
 

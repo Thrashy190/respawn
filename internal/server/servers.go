@@ -101,6 +101,22 @@ func (h *handlers) deleteServer(c *gin.Context) {
 	accepted(c, h.games.Delete(c.Request.Context(), c.Param("id")))
 }
 
+func (h *handlers) wake(c *gin.Context) {
+	var req struct {
+		Address string `json:"address"`
+		Player  string `json:"player"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	coming, err := h.games.Wake(c.Request.Context(), req.Address, req.Player)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"coming": coming})
+}
+
 // accepted answers a task that goes on in the background: 202, and the server's state tells the rest.
 func accepted(c *gin.Context, err error) {
 	if err != nil {

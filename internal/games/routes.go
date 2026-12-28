@@ -17,6 +17,8 @@ import (
 type Route struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
+	// Wake means its players can turn it on by trying to join (Manager.Wake).
+	Wake bool `json:"wake"`
 }
 
 // label is the server's part of its address: survival in survival.play.example.com.
@@ -81,7 +83,7 @@ func (m *Manager) writeRoutes(ctx context.Context) error {
 	routes := map[string]Route{}
 	for _, s := range servers {
 		if k, ok := m.kinds[s.Software]; ok && k.edition.Traits().ByName {
-			routes[label(s)+"."+m.cfg.Domain] = Route{s.Name, net.JoinHostPort(host, strconv.Itoa(s.Port))}
+			routes[label(s)+"."+m.cfg.Domain] = Route{s.Name, net.JoinHostPort(host, strconv.Itoa(s.Port)), s.Wake}
 		}
 	}
 	data, err := json.MarshalIndent(routes, "", "\t")

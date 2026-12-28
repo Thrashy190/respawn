@@ -21,13 +21,14 @@ Run game servers for your friends on your own machine, from a web page. Minecraf
 - **Create servers** of Minecraft Java 1.17 or later (Paper, Fabric or the plain game) and Minecraft Bedrock, for consoles and phones. Choose the seed, and start and stop them.
 - **An address for each world**, such as `survival.play.example.com`, that works as soon as you create it (Java).
 - **Choose who plays.** Add people by their Minecraft name. They need no account in Respawn, and nobody else can join.
+- **Servers that sleep.** An empty one saves and turns itself off after 15 minutes, or the time you choose. A Minecraft Java one turns on again when one of its players tries to join (with [the router](docs/deployment.md#an-address-for-each-server)).
 - **Mods and plugins** from Modrinth, searched and added from the panel with whatever they depend on.
 - **A dashboard** with who is playing, the memory and disk left, and the latest backups.
 - **A live console** to read the log and send commands.
 - **Backups** every day while a server is on, and whenever you ask. Download them, or go back to one with a click.
 - **Sign in** with accounts kept by Respawn, or with your OpenID Connect provider (Authentik, Keycloak…).
 
-What it does not do: Java and Bedrock players in the same world, waking a server when someone joins, turning an empty one off, or importing a world made elsewhere. It also does not open anything to the internet: [letting players in](docs/deployment.md#letting-players-in) explains how to.
+What it does not do: Java and Bedrock players in the same world, waking a Bedrock server when someone joins, or importing a world made elsewhere. It also does not open anything to the internet: [letting players in](docs/deployment.md#letting-players-in) explains how to.
 
 ## How it fits together
 
@@ -73,6 +74,7 @@ Game servers are not interrupted.
 | `can't reach Docker` in the log | The socket is somewhere else. Set `DOCKER_SOCKET` in `.env` |
 | A server says **Crashing** | Read its console. Too little memory and a mod that does not suit the version are the usual reasons |
 | `You are not whitelisted on this server!` | Add that player's exact Minecraft name under **Players** |
+| A server turned itself off | Nobody was playing. Change **Turn off when empty** in its settings; 0 leaves it on |
 | Friends cannot connect | By default the servers answer only on the machine itself: see [letting players in](docs/deployment.md#letting-players-in) |
 
 ## Development

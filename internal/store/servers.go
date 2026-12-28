@@ -24,8 +24,12 @@ type Server struct {
 	Volume     string `json:"-"`
 	Container  string `json:"-"`
 	// Options are what the game let one choose when the server was made, such as the seed.
-	Options   map[string]string `json:"options"`
-	CreatedAt time.Time         `json:"createdAt"`
+	Options map[string]string `json:"options"`
+	// IdleMinutes is how long it stays on with nobody playing; 0 is for ever.
+	IdleMinutes int `json:"idleMinutes"`
+	// Wake lets its players turn it on by trying to join.
+	Wake      bool      `json:"wake"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // NewServer is what it takes to create a Server.
@@ -40,15 +44,17 @@ type NewServer struct {
 
 // ServerPatch changes the fields that are not nil.
 type ServerPatch struct {
-	Name       *string `json:"name"`
-	Version    *string `json:"version"`
-	MemoryMB   *int    `json:"memoryMb"`
-	MaxPlayers *int    `json:"maxPlayers"`
-	Address    *string `json:"address"`
+	Name        *string `json:"name"`
+	Version     *string `json:"version"`
+	MemoryMB    *int    `json:"memoryMb"`
+	MaxPlayers  *int    `json:"maxPlayers"`
+	Address     *string `json:"address"`
+	IdleMinutes *int    `json:"idleMinutes"`
+	Wake        *bool   `json:"wake"`
 }
 
 // In the order of Server's fields: RowToStructByPos matches them by position.
-const serverColumns = `id::text, name, software, version, memory_mb, max_players, port, address, volume, container, options, created_at`
+const serverColumns = `id::text, name, software, version, memory_mb, max_players, port, address, volume, container, options, idle_minutes, wake, created_at`
 
 func (s *Store) oneServer(ctx context.Context, sql string, args ...any) (Server, error) {
 	rows, err := s.pool.Query(ctx, sql, args...)
@@ -96,8 +102,10 @@ func (s *Store) UpdateServer(ctx context.Context, id string, p ServerPatch) (Ser
 			version     = coalesce($3, version),
 			memory_mb   = coalesce($4, memory_mb),
 			max_players = coalesce($5, max_players),
-			address     = coalesce($6, address)
-		WHERE id = $1 RETURNING `+serverColumns, id, p.Name, p.Version, p.MemoryMB, p.MaxPlayers, p.Address)
+			address     = coalesce($6, address),
+			idle_minutes = coalesce($7, idle_minutes),
+			wake        = coalesce($8, wake)
+		WHERE id = $1 RETURNING `+serverColumns, id, p.Name, p.Version, p.MemoryMB, p.MaxPlayers, p.Address, p.IdleMinutes, p.Wake)
 }
 
 // SetContainer keeps the name of the server's container.

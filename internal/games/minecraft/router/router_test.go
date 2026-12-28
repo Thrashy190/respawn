@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +38,9 @@ func greeting(host string, next byte) []byte {
 	return append(binary.AppendUvarint(nil, uint64(len(body))), body...)
 }
 
+// ada is what the game says after the greeting when Ada wants to join.
+const ada = "\x05\x00\x03Ada"
+
 func start(t *testing.T) string {
 	game, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -51,8 +56,29 @@ func start(t *testing.T) string {
 			go func() { _, _ = io.Copy(c, c); c.Close() }()
 		}
 	}()
+	mute, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mute.Close() })
+	go func() { // hangs up after listening, as Docker does while the game starts
+		for {
+			c, err := mute.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Read(make([]byte, 1000))
+			c.Close()
+		}
+	}()
+	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		fmt.Fprintf(w, `{"coming":%v}`, r.URL.Path == "/api/wake" && string(b) == `{"address":"asleep.example.com","player":"Ada"}`)
+	}))
+	t.Cleanup(panel.Close)
 	file := filepath.Join(t.TempDir(), "routes.json")
-	routes := fmt.Sprintf(`{"a.example.com":{"name":"Survival","address":%q},"off.example.com":{"name":"Creative","address":"127.0.0.1:1"}}`, game.Addr())
+	routes := fmt.Sprintf(`{"a.example.com":{"name":"Survival","address":%q},"off.example.com":{"name":"Creative","address":"127.0.0.1:1"},
+		"asleep.example.com":{"name":"Skyblock","address":"127.0.0.1:1","wake":true},"early.example.com":{"name":"Hardcore","address":%q}}`, game.Addr(), mute.Addr())
 	if err := os.WriteFile(file, []byte(routes), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +88,7 @@ func start(t *testing.T) string {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); l.Close() })
-	go func() { _ = serve(ctx, l, file) }()
+	go func() { _ = router{file, panel.URL}.serve(ctx, l) }()
 	return l.Addr().String()
 }
 
@@ -81,7 +107,7 @@ func dial(t *testing.T, addr string, first []byte) net.Conn {
 }
 
 func TestPassesEverythingOn(t *testing.T) {
-	first := append(greeting("a.example.com", 2), "and what came with it"...)
+	first := append(greeting("a.example.com", 2), ada+"and what came with it"...)
 	c := dial(t, start(t), first)
 	got := make([]byte, len(first))
 	if _, err := io.ReadFull(c, got); err != nil || string(got) != string(first) {
@@ -91,9 +117,15 @@ func TestPassesEverythingOn(t *testing.T) {
 
 func TestSaysWhyThereIsNoServer(t *testing.T) {
 	addr := start(t)
-	for host, want := range map[string]string{"off.example.com": "Creative is off", "b.example.com": "no server at this address"} {
-		b, _ := io.ReadAll(dial(t, addr, greeting(host, 2)))
-		if !strings.Contains(string(b), want) {
+	for host, says := range map[string][2]string{ // to who joins, and in the list
+		"off.example.com":    {"Creative is off", "Creative is off"},
+		"b.example.com":      {"no server at this address", "no server at this address"},
+		"asleep.example.com": {"Skyblock is waking up", "Skyblock is asleep"},
+		"early.example.com":  {"Hardcore is not ready", "Hardcore is not ready"},
+	} {
+		want := says[1]
+		b, _ := io.ReadAll(dial(t, addr, append(greeting(host, 2), ada...)))
+		if !strings.Contains(string(b), says[0]) {
 			t.Errorf("joining %s says %q", host, b)
 		}
 		c := dial(t, addr, append(greeting(host, 1), 1, 0))
@@ -108,6 +140,16 @@ func TestSaysWhyThereIsNoServer(t *testing.T) {
 		}
 		if b, _ = io.ReadAll(in); string(b) != "\x09\x01\x01\x02\x03\x04\x05\x06\x07\x08" {
 			t.Errorf("pong = %q", b)
+		}
+	}
+}
+
+func TestOnlyWakesForItsPlayers(t *testing.T) {
+	addr := start(t)
+	for _, who := range []string{"\x05\x00\x03Bob", "\x02\x00\x00", "\x05\x00\x7fAda", "\x01\x00"} {
+		b, _ := io.ReadAll(dial(t, addr, append(greeting("asleep.example.com", 2), who...)))
+		if !strings.Contains(string(b), "Skyblock is off") {
+			t.Errorf("%q gets %q", who, b)
 		}
 	}
 }

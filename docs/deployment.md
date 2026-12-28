@@ -49,6 +49,12 @@ The port can be hidden with an SRV record, `_minecraft._tcp.survival.play.exampl
 
 Bedrock does not say which address was typed: each of those servers needs a tunnel of its own (UDP) to the port its page shows.
 
+### Servers that turn off and on by themselves
+
+A server with nobody in it saves its world and turns off after 15 minutes. With the router, a Minecraft Java server turns on when someone on its list tries to join: they read that it is waking up and try again half a minute later. Both can be changed in each server's settings. A server you stop by hand can be woken too, unless you turn that off.
+
+Bedrock servers turn off when empty, but have to be started from the panel.
+
 ### playit.gg
 
 1. Make an account at [playit.gg](https://playit.gg), add an agent of the Docker kind, and copy its secret key.

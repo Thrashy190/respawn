@@ -88,7 +88,7 @@ func route() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg := config.LoadRouter()
-	return router.Serve(ctx, cfg.RouterAddr, cfg.RoutesFile)
+	return router.Serve(ctx, cfg.RouterAddr, cfg.RoutesFile, cfg.PanelURL)
 }
 
 func serve() error {

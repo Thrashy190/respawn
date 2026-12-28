@@ -54,6 +54,9 @@ func NewRouter(st Store, a *Auth, g *games.Manager, web fs.FS) http.Handler {
 	open.POST("/setup", a.setup)
 	open.POST("/login", a.login)
 	open.POST("/logout", a.logout)
+	// From the router, for players who have no account here. It asks for no secret because it does nothing that
+	// anyone could not already do through the router: say an address and a player's name.
+	open.POST("/wake", h.wake)
 
 	r.GET("/auth/oidc/login", a.ssoLogin)
 	r.GET("/auth/oidc/callback", a.ssoCallback)

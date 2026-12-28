@@ -74,6 +74,8 @@ services:
     network_mode: host
     environment:
       RESPAWN_ROUTER_ADDR: ${RESPAWN_ROUTER_ADDR:-}
+      # The panel, as this machine sees it: it turns a server on when one of its players wants to join
+      RESPAWN_PANEL_URL: http://${RESPAWN_BIND:-127.0.0.1}:${RESPAWN_PORT:-8080}
       RESPAWN_ROUTES_FILE: /routes/routes.json
     volumes:
       - routes:/routes:ro

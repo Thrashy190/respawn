@@ -359,6 +359,9 @@ func (m *Manager) Update(ctx context.Context, id string, p store.ServerPatch) (S
 			return Status{}, err
 		}
 	}
+	if p.IdleMinutes != nil && (*p.IdleMinutes < 0 || *p.IdleMinutes > 1440) {
+		return Status{}, Invalid("the minutes with nobody playing go from 1 to 1440, or 0 to leave it on")
+	}
 	if p.Address != nil {
 		*p.Address = strings.TrimSpace(*p.Address)
 		if len(*p.Address) > 253 || strings.ContainsAny(*p.Address, " \t\n/") {
