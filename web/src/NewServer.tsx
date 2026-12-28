@@ -1,39 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { api, type Server, useAction, useApi } from "./api";
-import { gigabytes, software } from "./format";
-import { Dialog, Field, Problem, State } from "./ui";
-
-export function ServerList() {
-  const { data, error } = useApi<Server[]>("/servers", 4000);
-  const [creating, setCreating] = useState(false);
-  return (
-    <>
-      <div className="title">
-        <h1>Servers</h1>
-        <button className="primary" onClick={() => setCreating(true)}>
-          New server
-        </button>
-      </div>
-      <Problem>{error}</Problem>
-      {data?.length === 0 && <p className="empty">There are no servers yet. Make one, start it, and add who can play.</p>}
-      <ul className="servers">
-        {data?.map((s) => (
-          <li key={s.id}>
-            <a href={`#/servers/${s.id}`}>
-              <strong>{s.name}</strong>
-              <span className="muted">
-                {software[s.software]} {s.version} · {gigabytes(s.memoryMb)}
-              </span>
-              <span className="muted">{s.online && `${s.online.count} of ${s.maxPlayers} playing`}</span>
-              <State state={s.state} />
-            </a>
-          </li>
-        ))}
-      </ul>
-      {creating && <NewServer onClose={() => setCreating(false)} />}
-    </>
-  );
-}
+import { software } from "./format";
+import { Dialog, Field, Problem } from "./ui";
 
 const about: Record<string, string> = {
   paper: "Fast, and takes plugins. Players join with their normal game.",
@@ -41,7 +9,7 @@ const about: Record<string, string> = {
   vanilla: "The game exactly as Mojang makes it.",
 };
 
-function NewServer({ onClose }: { onClose: () => void }) {
+export function NewServer({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState("paper");
   const [version, setVersion] = useState("");
@@ -62,6 +30,7 @@ function NewServer({ onClose }: { onClose: () => void }) {
         maxPlayers: players,
         eula,
       });
+      onClose();
       location.hash = `#/servers/${s.id}`;
     });
   };

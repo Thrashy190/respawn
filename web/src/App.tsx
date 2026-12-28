@@ -1,6 +1,9 @@
+import { LayoutDashboard, LogOut, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, type Session, SIGNED_OUT, useApi } from "./api";
-import { ServerList } from "./ServerList";
+import { api, type Server, type Session, SIGNED_OUT, type User, useApi } from "./api";
+import { Dashboard } from "./Dashboard";
+import { describeState } from "./format";
+import { NewServer } from "./NewServer";
 import { ServerPage } from "./ServerPage";
 import { SignIn } from "./SignIn";
 import { Problem } from "./ui";
@@ -19,7 +22,6 @@ function useRoute() {
 
 export function App() {
   const session = useApi<Session>("/session");
-  const [, id, tab] = useRoute();
 
   useEffect(() => {
     window.addEventListener(SIGNED_OUT, session.reload);
@@ -28,25 +30,66 @@ export function App() {
 
   if (!session.data) return <main className="narrow">{session.error && <Problem>{session.error}</Problem>}</main>;
   if (!session.data.user) return <SignIn session={session.data} onDone={session.reload} />;
+  return <Panel user={session.data.user} onSignOut={session.reload} />;
+}
+
+function Panel({ user, onSignOut }: { user: User; onSignOut: () => void }) {
+  const servers = useApi<Server[]>("/servers", 4000);
+  const [creating, setCreating] = useState(false);
+  const [, id, tab] = useRoute();
 
   const signOut = async () => {
     const res = await api<{ redirect?: string }>("POST", "/logout");
     if (res.redirect) location.href = res.redirect;
-    else void session.reload();
+    else onSignOut();
   };
 
   return (
-    <>
-      <header>
+    <div className="shell">
+      <aside>
         <a href="#/" className="brand">
-          <img src="/icon.svg" alt="" width="28" height="28" /> Respawn
+          <img src="/icon.svg" alt="" width="32" height="32" /> Respawn
         </a>
-        <span className="who">{session.data.user.username}</span>
-        <button className="quiet" onClick={signOut}>
-          Sign out
+        <nav aria-label="Main">
+          <a href="#/" aria-current={id ? undefined : "page"}>
+            <LayoutDashboard size={18} aria-hidden /> <span>Dashboard</span>
+          </a>
+          {!!servers.data?.length && <h2>Servers</h2>}
+          {servers.data?.map((s) => {
+            const { label, tone } = describeState(s.state);
+            return (
+              <a key={s.id} href={`#/servers/${s.id}`} aria-current={id === s.id ? "page" : undefined}>
+                <i className={`dot ${tone}`} role="img" aria-label={label} /> <span>{s.name}</span>
+              </a>
+            );
+          })}
+        </nav>
+        <button className="new" onClick={() => setCreating(true)}>
+          <Plus size={18} aria-hidden /> New server
         </button>
-      </header>
-      <main>{id ? <ServerPage key={id} id={id} tab={tab || "console"} /> : <ServerList />}</main>
-    </>
+        <div className="who">
+          <i aria-hidden>{user.username[0]?.toUpperCase()}</i>
+          <span>{user.username}</span>
+          <button className="quiet" onClick={signOut} aria-label="Sign out" title="Sign out">
+            <LogOut size={18} aria-hidden />
+          </button>
+        </div>
+      </aside>
+      <main>
+        {id ? (
+          <ServerPage key={id} id={id} tab={tab || "console"} />
+        ) : (
+          <Dashboard servers={servers.data} error={servers.error} reload={servers.reload} onNew={() => setCreating(true)} />
+        )}
+      </main>
+      {creating && (
+        <NewServer
+          onClose={() => {
+            setCreating(false);
+            void servers.reload();
+          }}
+        />
+      )}
+    </div>
   );
 }

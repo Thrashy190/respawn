@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { describeState, gigabytes, isBusy, isUp, size } from "./format";
+import { ago, describeState, gigabytes, isBusy, isUp, lineTone, size } from "./format";
 
 test("sizes", () => {
   expect(size(0)).toBe("0 B");
@@ -13,4 +13,19 @@ test("a task under way blocks the buttons, and a crash can still be stopped", ()
   expect(isBusy("stopped")).toBe(false);
   expect(isUp("crashing")).toBe(true);
   expect(describeState("backing up")).toEqual({ label: "Backing up…", tone: "wait" });
+});
+
+test("how long ago", () => {
+  const now = Date.parse("2026-12-28T12:00:00Z");
+  expect(ago("2026-12-28T11:59:50Z", now)).toBe("just now");
+  expect(ago("2026-12-28T11:15:00Z", now)).toBe("45 min ago");
+  expect(ago("2026-12-27T12:00:00Z", now)).toBe("24 h ago");
+  expect(ago("2026-12-20T12:00:00Z", now)).toBe("8 days ago");
+});
+
+test("warnings and errors stand out in the log", () => {
+  expect(lineTone("[05:18:33] [main/WARN]: slow")).toBe("wait");
+  expect(lineTone("java.io.IOException: no")).toBe("bad");
+  expect(lineTone("> time set day")).toBe("mine");
+  expect(lineTone("[05:18:36] [Server thread/INFO]: Done")).toBeUndefined();
 });

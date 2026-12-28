@@ -1,3 +1,4 @@
+import { Check, Copy as CopyIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { describeState } from "./format";
 
@@ -64,5 +65,33 @@ export function Confirm(props: { title: string; action: string; type?: string; o
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** A button that copies a text, and says so for a moment. */
+export function Copy({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(false), 1500);
+    return () => clearTimeout(timer);
+  }, [done]);
+  // Browsers only let a page copy over HTTPS or on the machine itself: elsewhere the text is just text
+  if (!navigator.clipboard) return <code>{text}</code>;
+  return (
+    <button type="button" className="copy" title="Copy the address" onClick={() => navigator.clipboard.writeText(text).then(() => setDone(true))}>
+      <code>{text}</code>
+      {done ? <Check size={15} aria-label="Copied" /> : <CopyIcon size={15} aria-hidden />}
+    </button>
+  );
+}
+
+/** A thin bar for how much of something is used. The numbers are written next to it. */
+export function Bar({ value, of }: { value: number; of: number }) {
+  const share = of > 0 ? Math.min(100, (100 * value) / of) : 0;
+  return (
+    <span className="bar" aria-hidden>
+      <span className={share > 90 ? "full" : undefined} style={{ width: `${share}%` }} />
+    </span>
   );
 }

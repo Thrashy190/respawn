@@ -35,3 +35,19 @@ export function size(bytes: number): string {
 export const software: Record<string, string> = { paper: "Paper", fabric: "Fabric", vanilla: "Vanilla" };
 
 export const gigabytes = (mb: number) => `${+(mb / 1024).toFixed(1)} GB`;
+
+/** How long ago something was, in words. */
+export function ago(date: string, now = Date.now()): string {
+  const minutes = Math.round((now - Date.parse(date)) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`;
+  return `${Math.round(minutes / 1440)} days ago`;
+}
+
+/** What to paint a line of the log with. */
+export function lineTone(line: string): "bad" | "wait" | "mine" | undefined {
+  if (line.startsWith("> ")) return "mine";
+  if (/\b(ERROR|FATAL)\b|Exception\b/.test(line)) return "bad";
+  if (/\bWARN(ING)?\b/.test(line)) return "wait";
+}

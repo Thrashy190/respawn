@@ -27,8 +27,11 @@ export function SignIn({ session, onDone }: { session: Session; onDone: () => vo
 
   return (
     <main className="narrow">
-      <img src="/icon.svg" alt="" width="48" height="48" />
-      <h1>{session.setup ? "Set up Respawn" : "Respawn"}</h1>
+      <img src="/icon.svg" alt="" width="56" height="56" />
+      <div>
+        <h1>{session.setup ? "Set up Respawn" : "Respawn"}</h1>
+        <p className="muted">{session.setup ? "Make the first admin account." : "Your game servers, on your own machine."}</p>
+      </div>
       {session.sso ? (
         <>
           <Problem>{reason && (reasons[reason] ?? reasons.failed)}</Problem>

@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type Server, useAction } from "./api";
+import { lineTone } from "./format";
 import { Problem } from "./ui";
 
 const KEEP = 1000;
@@ -55,7 +56,13 @@ export function Console({ server }: { server: Server }) {
           atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
-        {lines.length ? lines.join("\n") : quiet(server.state)}
+        {lines.length
+          ? lines.map((line, i) => (
+              <span key={i} className={lineTone(line)}>
+                {line + "\n"}
+              </span>
+            ))
+          : quiet(server.state)}
       </pre>
       <form className="inline" onSubmit={submit}>
         <input
@@ -67,7 +74,9 @@ export function Console({ server }: { server: Server }) {
           autoComplete="off"
           spellCheck={false}
         />
-        <button disabled={busy || !ready || !command.trim()}>Send</button>
+        <button className="primary" disabled={busy || !ready || !command.trim()}>
+          Send
+        </button>
       </form>
       <Problem>{error}</Problem>
     </section>

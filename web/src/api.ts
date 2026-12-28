@@ -20,6 +20,13 @@ export type Mod = { projectId: string; slug: string; title: string; onClient: bo
 export type FoundMod = Mod & { description: string; icon: string; downloads: number };
 export type Backup = { id: string; version: string; sizeBytes: number; automatic: boolean; createdAt: string };
 
+export type Usage = { cpu: number; memory: number };
+export type Dashboard = {
+  host: { memoryTotal: number; memoryUsed: number; diskTotal: number; diskUsed: number };
+  usage: Record<string, Usage>;
+  backups: (Backup & { serverId: string; serverName: string })[];
+};
+
 /** Fired when a request finds the session gone, so the app shows the sign-in screen. */
 export const SIGNED_OUT = "respawn-signed-out";
 
