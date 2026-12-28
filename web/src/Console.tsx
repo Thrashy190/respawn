@@ -4,6 +4,12 @@ import { Problem } from "./ui";
 
 const KEEP = 1000;
 
+/** What to say while there is no log. A new server is off, and "nothing yet" read as if it were stuck. */
+const quiet = (state: string) =>
+  state === "stopped"
+    ? "This server is off. Press Start to turn it on."
+    : "Getting ready. The first start downloads the game, so it can take a few minutes.";
+
 export function Console({ server }: { server: Server }) {
   const [lines, setLines] = useState<string[]>([]);
   const [command, setCommand] = useState("");
@@ -49,7 +55,7 @@ export function Console({ server }: { server: Server }) {
           atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
       >
-        {lines.length ? lines.join("\n") : "Nothing yet. What the server says shows here once it starts."}
+        {lines.length ? lines.join("\n") : quiet(server.state)}
       </pre>
       <form className="inline" onSubmit={submit}>
         <input
