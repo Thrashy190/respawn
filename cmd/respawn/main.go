@@ -19,49 +19,78 @@ import (
 // version is set at build time with -ldflags "-X main.version=1.2.3".
 var version = "dev"
 
+const usage = `respawn — a panel for game servers
+
+  respawn serve                 start the panel
+  respawn version
+
+  respawn user list             list the accounts
+  respawn user add NAME         create an account; asks for its password
+  respawn user password NAME    change a password and sign that account out
+  respawn user delete NAME      delete an account
+`
+
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: respawn serve | version")
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+	var err error
 	switch os.Args[1] {
 	case "version":
 		fmt.Println("respawn", version)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
 	case "serve":
-		if err := serve(); err != nil {
-			fmt.Fprintln(os.Stderr, "respawn:", err)
-			os.Exit(1)
-		}
+		err = serve()
+	case "user":
+		err = userCommand(os.Args[2:])
 	default:
-		fmt.Fprintf(os.Stderr, "respawn: unknown command %q\n", os.Args[1])
+		fmt.Fprintf(os.Stderr, "respawn: unknown command %q\n\n%s", os.Args[1], usage)
 		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "respawn:", err)
+		os.Exit(1)
 	}
 }
 
-func serve() error {
+// openStore reads the settings and opens a database with its tables up to date.
+func openStore(ctx context.Context) (config.Config, *store.Store, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return fmt.Errorf("settings: %w", err)
+		return cfg, nil, fmt.Errorf("settings: %w", err)
 	}
+	st, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return cfg, nil, err
+	}
+	if err := st.Migrate(ctx); err != nil {
+		st.Close()
+		return cfg, nil, fmt.Errorf("migrate: %w", err)
+	}
+	return cfg, st, nil
+}
 
+func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, cfg.DatabaseURL)
+	cfg, st, err := openStore(ctx)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	if err := st.Migrate(ctx); err != nil {
-		return fmt.Errorf("migrate: %w", err)
+	auth, err := server.NewAuth(ctx, st, cfg)
+	if err != nil {
+		return err
 	}
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.NewRouter(st),
+		Handler:           server.NewRouter(st, auth),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-
 	errs := make(chan error, 1)
 	go func() {
 		slog.Info("listening", "addr", cfg.Addr, "version", version)

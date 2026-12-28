@@ -10,6 +10,7 @@ import (
 
 // fakeStore stands in for Postgres.
 type fakeStore struct {
+	Store   // any method not written below panics
 	pingErr error
 }
 
@@ -30,7 +31,7 @@ func TestHealth(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 			rec := httptest.NewRecorder()
 
-			NewRouter(fakeStore{pingErr: tt.pingErr}).ServeHTTP(rec, req)
+			NewRouter(fakeStore{pingErr: tt.pingErr}, &Auth{}).ServeHTTP(rec, req)
 
 			if rec.Code != tt.wantCode {
 				t.Errorf("status = %d, want %d", rec.Code, tt.wantCode)

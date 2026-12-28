@@ -35,7 +35,8 @@ func (s *Store) CreateServer(ctx context.Context, in NewServer) (Server, error) 
 	if err != nil {
 		return Server{}, err
 	}
-	return pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Server])
+	srv, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Server])
+	return srv, translate(err)
 }
 
 // Servers lists every server by name.
