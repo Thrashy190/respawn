@@ -45,6 +45,8 @@ The game tells the server which address the player typed, so one port is enough 
 
 The port can be hidden with an SRV record, `_minecraft._tcp.survival.play.example.com`, one for each server. A single one for all of them, `*.play.example.com`, works where the DNS provider allows it; set `RESPAWN_JOIN_SRV=true` then. In both cases **players need Minecraft 26.4 or later**: older games follow the record but tell the router where it led and not what was typed.
 
+**playit.gg:** its Minecraft Java tunnels refuse a player who typed a name that is not playit.gg's, so step 3 is not enough there. Use the SRV record, with Minecraft 26.4 or later and the tunnel's own name as its target, or a plain TCP tunnel, which is part of their paid plan. `dig +short _minecraft._tcp.<the tunnel's name> SRV` says the tunnel's port.
+
 Bedrock does not say which address was typed: each of those servers needs a tunnel of its own (UDP) to the port its page shows.
 
 ### playit.gg
