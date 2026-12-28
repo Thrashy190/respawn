@@ -58,6 +58,10 @@ type Store interface {
 	SetPlayer(ctx context.Context, serverID string, p store.Player) error
 	DeletePlayer(ctx context.Context, serverID, uuid string) (store.Player, error)
 
+	Mods(ctx context.Context, serverID string) ([]store.Mod, error)
+	AddMod(ctx context.Context, serverID string, mod store.Mod) error
+	DeleteMod(ctx context.Context, serverID, projectID string) error
+
 	Backups(ctx context.Context, serverID string) ([]store.Backup, error)
 	Backup(ctx context.Context, serverID, id string) (store.Backup, error)
 	CreateBackup(ctx context.Context, b store.Backup) error
@@ -310,6 +314,9 @@ func (m *Manager) Update(ctx context.Context, id string, p store.ServerPatch) (S
 		if err := m.checkVersion(ctx, s.Software, *p.Version); err != nil {
 			return Status{}, err
 		}
+		if err := m.checkMods(ctx, s, *p.Version); err != nil {
+			return Status{}, err
+		}
 	}
 	if s, err = m.store.UpdateServer(ctx, id, p); err != nil {
 		return Status{}, err
@@ -345,7 +352,11 @@ func (m *Manager) spec(ctx context.Context, s store.Server) (docker.Spec, error)
 	if err != nil {
 		return docker.Spec{}, err
 	}
-	return minecraftSpec(s, players, m.cfg), nil
+	mods, err := m.store.Mods(ctx, s.ID)
+	if err != nil {
+		return docker.Spec{}, err
+	}
+	return minecraftSpec(s, players, mods, m.cfg), nil
 }
 
 // run is the body of Start, for tasks that already hold the server.

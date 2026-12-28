@@ -23,13 +23,14 @@ func (m *Manager) rcon(ctx context.Context, id string, command ...string) (strin
 	if errors.Is(err, docker.ErrNoContainer) {
 		return "", ErrNotRunning
 	}
-	return strings.TrimSpace(plain(out)), err
+	return strings.TrimSpace(Plain(out)), err
 }
 
 // colours are Minecraft's (§a) and the terminal's (ESC[0m) marks.
 var colours = regexp.MustCompile("§.|\x1b\\[[0-9;]*[A-Za-z]")
 
-func plain(s string) string { return colours.ReplaceAllString(s, "") }
+// Plain takes the colour marks out of what the game writes.
+func Plain(s string) string { return colours.ReplaceAllString(s, "") }
 
 // Command runs what someone typed in the console and returns the game's answer.
 func (m *Manager) Command(ctx context.Context, id, command string) (string, error) {

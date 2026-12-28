@@ -13,9 +13,10 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Thrashy190/respawn/internal/docker"
+	"github.com/Thrashy190/respawn/internal/games"
 )
 
-// What happens inside a server: its console, its players and its backups.
+// What happens inside a server: its console, players, mods and backups.
 
 // console sends the log as server-sent events: a response that does not end, with a message for each line. The
 // browser's EventSource opens it again by itself when it is cut.
@@ -84,7 +85,7 @@ func (e *events) Write(p []byte) (int, error) {
 		if bytes.Contains(line, []byte("Thread RCON Client ")) {
 			continue // Respawn itself, asking who is playing
 		}
-		text, _ := json.Marshal(string(bytes.TrimRight(line, "\r")))
+		text, _ := json.Marshal(games.Plain(string(bytes.TrimRight(line, "\r"))))
 		fmt.Fprintf(&out, "data: %s\n\n", text)
 	}
 	if out.Len() > 0 {
@@ -134,6 +135,29 @@ func (h *handlers) setOp(c *gin.Context) {
 
 func (h *handlers) removePlayer(c *gin.Context) {
 	answer(c, gin.H{}, h.games.RemovePlayer(c.Request.Context(), c.Param("id"), c.Param("uuid")))
+}
+
+func (h *handlers) listMods(c *gin.Context) {
+	list, err := h.games.Mods(c.Request.Context(), c.Param("id"))
+	answer(c, list, err)
+}
+
+func (h *handlers) searchMods(c *gin.Context) {
+	list, err := h.games.SearchMods(c.Request.Context(), c.Param("id"), c.Query("q"))
+	answer(c, list, err)
+}
+
+func (h *handlers) addMod(c *gin.Context) {
+	var req struct {
+		ProjectID string `json:"projectId"`
+	}
+	if bind(c, &req) {
+		answer(c, gin.H{}, h.games.AddMod(c.Request.Context(), c.Param("id"), req.ProjectID))
+	}
+}
+
+func (h *handlers) removeMod(c *gin.Context) {
+	answer(c, gin.H{}, h.games.RemoveMod(c.Request.Context(), c.Param("id"), c.Param("project")))
 }
 
 func (h *handlers) listBackups(c *gin.Context) {

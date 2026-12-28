@@ -131,11 +131,20 @@ func fakeCatalog(t *testing.T) *Catalog {
 	answer("/paper", `{"versions":{"1.21":["1.21.9","1.21.11","1.21.11-rc3"],"26.4":["26.4.1","26.4"],"1.16":["1.16.5"]}}`)
 	answer("/fabric", `[{"version":"26.4.1","stable":true},{"version":"26.4-pre-3","stable":false}]`)
 	answer("/profiles/ada", `{"id":"853c80ef3c3749fdaa49938b674adae6","name":"Ada"}`)
+	answer("/modrinth/search", `{"hits":[{"project_id":"P1","slug":"lithium","title":"Lithium","client_side":"optional"}]}`)
+	answer("/modrinth/project/P1", `{"id":"P1","slug":"lithium","title":"Lithium","client_side":"required"}`)
+	mux.HandleFunc("/modrinth/project/P1/version", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("game_versions") == `["1.21.11"]` {
+			_, _ = w.Write([]byte(`[{"id":"v1"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	c := NewCatalog()
 	c.Mojang, c.Paper, c.Fabric = srv.URL+"/mojang", srv.URL+"/paper", srv.URL+"/fabric"
-	c.Profiles = srv.URL + "/profiles/"
+	c.Profiles, c.Modrinth = srv.URL+"/profiles/", srv.URL+"/modrinth"
 	return c
 }
 
@@ -320,8 +329,8 @@ func TestPlayers(t *testing.T) {
 }
 
 func TestListsReachTheContainer(t *testing.T) {
-	spec := minecraftSpec(store.Server{Version: "26.4.1"}, []store.Player{{UUID: "u1"}, {UUID: "u2", Op: true}}, Config{})
-	for _, want := range []string{"WHITELIST=u1,u2", "OPS=u2"} {
+	spec := minecraftSpec(store.Server{Version: "26.4.1"}, []store.Player{{UUID: "u1"}, {UUID: "u2", Op: true}}, []store.Mod{{ProjectID: "P1"}, {ProjectID: "P2"}}, Config{})
+	for _, want := range []string{"WHITELIST=u1,u2", "OPS=u2", "MODRINTH_PROJECTS=P1:alpha+,P2:alpha+"} {
 		if !slices.Contains(spec.Env, want) {
 			t.Errorf("%s is missing from %q", want, spec.Env)
 		}
@@ -427,5 +436,50 @@ func TestOnlyOldAutomaticBackupsGo(t *testing.T) {
 	m.tasks.Wait()
 	if again, _ := m.Backups(ctx, s.ID); again[0].ID != list[0].ID {
 		t.Error("made another backup before its time")
+	}
+}
+
+func TestMods(t *testing.T) {
+	m, _ := newTestManager(t)
+	ctx := context.Background()
+	s, err := m.Create(ctx, newServer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, err := m.SearchMods(ctx, s.ID, "lith"); err != nil || len(found) != 1 || found[0].Title != "Lithium" {
+		t.Errorf("search = %+v, %v", found, err)
+	}
+	var wrong *InvalidError
+	for _, id := range []string{"P2", "../user/x", ""} {
+		if err := m.AddMod(ctx, s.ID, id); !errors.As(err, &wrong) {
+			t.Errorf("adding %q gave %v", id, err)
+		}
+	}
+	if err := m.AddMod(ctx, s.ID, "P1"); err != nil {
+		t.Fatal(err)
+	}
+	mods, err := m.Mods(ctx, s.ID)
+	if err != nil || len(mods) != 1 || !mods[0].OnClient {
+		t.Fatalf("Mods = %+v, %v", mods, err)
+	}
+	newer := "26.4.1"
+	if _, err := m.Update(ctx, s.ID, store.ServerPatch{Version: &newer}); err == nil || !strings.Contains(err.Error(), "Lithium") {
+		t.Errorf("a version the mod does not have gave %v", err)
+	}
+	if err := m.RemoveMod(ctx, s.ID, "P1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Update(ctx, s.ID, store.ServerPatch{Version: &newer}); err != nil {
+		t.Errorf("without the mod: %v", err)
+	}
+
+	in := newServer()
+	in.Name, in.Software = "Plain", "vanilla"
+	plain, err := m.Create(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddMod(ctx, plain.ID, "P1"); !errors.As(err, &wrong) {
+		t.Errorf("a mod on vanilla gave %v", err)
 	}
 }

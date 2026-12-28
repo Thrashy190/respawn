@@ -20,6 +20,8 @@ type Catalog struct {
 	Fabric string
 	// Profiles finds a player by name.
 	Profiles string
+	// Modrinth has the mods and plugins.
+	Modrinth string
 
 	client *http.Client
 	mu     sync.Mutex
@@ -37,6 +39,7 @@ func NewCatalog() *Catalog {
 		Paper:    "https://fill.papermc.io/v3/projects/paper",
 		Fabric:   "https://meta.fabricmc.net/v2/versions/game",
 		Profiles: "https://api.mojang.com/users/profiles/minecraft/",
+		Modrinth: "https://api.modrinth.com/v2",
 		client:   &http.Client{Timeout: 10 * time.Second},
 		cache:    map[string]cached{},
 	}

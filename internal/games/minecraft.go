@@ -62,13 +62,18 @@ func javaFor(version string) string {
 
 // minecraftSpec describes the container of a server. It is made again on each start, so a change in the settings
 // needs only a restart; the world is in the volume.
-func minecraftSpec(s store.Server, players []store.Player, cfg Config) docker.Spec {
+func minecraftSpec(s store.Server, players []store.Player, mods []store.Mod, cfg Config) docker.Spec {
 	var whitelist, ops []string
 	for _, p := range players {
 		whitelist = append(whitelist, p.UUID)
 		if p.Op {
 			ops = append(ops, p.UUID)
 		}
+	}
+	var projects []string
+	for _, mod := range mods {
+		// The most stable version there is for this Minecraft: some mods only have betas
+		projects = append(projects, mod.ProjectID+":alpha+")
 	}
 	return docker.Spec{
 		Name:     containerName(s.ID),
@@ -90,6 +95,9 @@ func minecraftSpec(s store.Server, players []store.Player, cfg Config) docker.Sp
 			"EXISTING_WHITELIST_FILE=SYNCHRONIZE",
 			"OPS=" + strings.Join(ops, ","),
 			"EXISTING_OPS_FILE=SYNCHRONIZE",
+			// Taking one off the list removes its file
+			"MODRINTH_PROJECTS=" + strings.Join(projects, ","),
+			"MODRINTH_DOWNLOAD_DEPENDENCIES=required",
 		},
 		Network:  cfg.Network,
 		Volume:   s.Volume,
