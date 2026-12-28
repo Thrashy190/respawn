@@ -25,7 +25,11 @@ type Auth struct {
 	cfg   config.Config
 
 	mu        sync.Mutex
-	setupCode string // empty once there is an account
+	setupCode string // empty once there is an account, and with SSO
+
+	oidc    *auth.OIDC // nil with local accounts
+	flowsMu sync.Mutex
+	flows   map[string]pendingFlow
 
 	byUser *auth.Limiter
 	byIP   *auth.Limiter
@@ -40,6 +44,11 @@ func NewAuth(ctx context.Context, st Store, cfg config.Config) (*Auth, error) {
 		byUser: auth.NewLimiter(5, 30*time.Second, 15*time.Minute),
 		byIP:   auth.NewLimiter(20, 30*time.Second, 15*time.Minute),
 	}
+	if cfg.Auth == "oidc" {
+		a.oidc = auth.NewOIDC(cfg.OIDC, cfg.PublicURL+callbackPath)
+		a.flows = map[string]pendingFlow{}
+		return a, nil
+	}
 	n, err := st.CountUsers(ctx)
 	if err != nil {
 		return nil, err
@@ -51,10 +60,10 @@ func NewAuth(ctx context.Context, st Store, cfg config.Config) (*Auth, error) {
 	return a, nil
 }
 
-// cookieName uses the __Host- prefix over HTTPS: browsers then refuse the cookie unless it is Secure and belongs to
-// this exact host.
 func (a *Auth) secure() bool { return strings.HasPrefix(a.cfg.PublicURL, "https://") }
 
+// cookieName uses the __Host- prefix over HTTPS: browsers then refuse the cookie unless it is Secure and belongs to
+// this exact host.
 func (a *Auth) cookieName() string {
 	if a.secure() {
 		return "__Host-respawn"
@@ -73,9 +82,9 @@ func (a *Auth) setCookie(c *gin.Context, name, value string, life time.Duration)
 	})
 }
 
-func (a *Auth) startSession(c *gin.Context, user store.User) error {
+func (a *Auth) startSession(c *gin.Context, user store.User, idToken string) error {
 	token, hash := auth.NewToken()
-	if err := a.store.CreateSession(c.Request.Context(), hash, user.ID, time.Now().Add(a.cfg.SessionLife)); err != nil {
+	if err := a.store.CreateSession(c.Request.Context(), hash, user.ID, time.Now().Add(a.cfg.SessionLife), idToken); err != nil {
 		return err
 	}
 	a.setCookie(c, a.cookieName(), token, a.cfg.SessionLife)
@@ -96,6 +105,10 @@ func (a *Auth) currentUser(c *gin.Context) *store.User {
 		}
 		return nil
 	}
+	// After switching between accounts and SSO, sessions of the other kind stop counting
+	if user.SSO != (a.oidc != nil) {
+		return nil
+	}
 	return &user
 }
 
@@ -111,7 +124,11 @@ func (a *Auth) session(c *gin.Context) {
 	a.mu.Lock()
 	setup := a.setupCode != ""
 	a.mu.Unlock()
-	c.JSON(http.StatusOK, gin.H{"user": a.currentUser(c), "setup": setup})
+	res := gin.H{"user": a.currentUser(c), "setup": setup}
+	if a.oidc != nil {
+		res["sso"] = a.cfg.OIDC.Label
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 type credentials struct {
@@ -169,7 +186,7 @@ func (a *Auth) setup(c *gin.Context) {
 		return
 	}
 	a.setupCode = ""
-	if err := a.startSession(c, user); err != nil {
+	if err := a.startSession(c, user, ""); err != nil {
 		fail(c, err)
 		return
 	}
@@ -179,6 +196,10 @@ func (a *Auth) setup(c *gin.Context) {
 func (a *Auth) login(c *gin.Context) {
 	var req credentials
 	if !bind(c, &req) {
+		return
+	}
+	if a.oidc != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "Respawn signs people in with SSO"})
 		return
 	}
 	username := strings.ToLower(strings.TrimSpace(req.Username))
@@ -205,7 +226,7 @@ func (a *Auth) login(c *gin.Context) {
 		return
 	}
 	a.byUser.Succeed(username)
-	if err := a.startSession(c, user); err != nil {
+	if err := a.startSession(c, user, ""); err != nil {
 		fail(c, err)
 		return
 	}
@@ -213,14 +234,24 @@ func (a *Auth) login(c *gin.Context) {
 }
 
 func (a *Auth) logout(c *gin.Context) {
+	var idToken string
 	if token, err := c.Cookie(a.cookieName()); err == nil {
-		if err := a.store.DeleteSession(c.Request.Context(), auth.HashToken(token)); err != nil {
+		if idToken, err = a.store.DeleteSession(c.Request.Context(), auth.HashToken(token)); err != nil {
 			fail(c, err)
 			return
 		}
 	}
 	a.setCookie(c, a.cookieName(), "", 0)
-	c.JSON(http.StatusOK, gin.H{})
+	res := gin.H{}
+	if a.oidc != nil {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		defer cancel()
+		// Where to end the session at the provider too, when it offers that
+		if u := a.oidc.LogoutURL(ctx, idToken, a.cfg.PublicURL+"/"); u != "" {
+			res["redirect"] = u
+		}
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 // limited refuses the request while its address, or the username it tries, has too many failures behind it.

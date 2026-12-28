@@ -20,9 +20,10 @@ type Store interface {
 	CountUsers(ctx context.Context) (int, error)
 	CreateUser(ctx context.Context, username, passwordHash string) (store.User, error)
 	Credentials(ctx context.Context, username string) (store.User, string, error)
-	CreateSession(ctx context.Context, tokenHash []byte, userID string, expires time.Time) error
+	SSOUser(ctx context.Context, issuer, subject, username string) (store.User, error)
+	CreateSession(ctx context.Context, tokenHash []byte, userID string, expires time.Time, idToken string) error
 	SessionUser(ctx context.Context, tokenHash []byte) (store.User, error)
-	DeleteSession(ctx context.Context, tokenHash []byte) error
+	DeleteSession(ctx context.Context, tokenHash []byte) (idToken string, err error)
 }
 
 type handlers struct {
@@ -50,6 +51,9 @@ func NewRouter(st Store, a *Auth) http.Handler {
 	open.POST("/setup", a.setup)
 	open.POST("/login", a.login)
 	open.POST("/logout", a.logout)
+
+	r.GET("/auth/oidc/login", a.ssoLogin)
+	r.GET("/auth/oidc/callback", a.ssoCallback)
 
 	api := open.Group("", a.requireUser)
 	api.GET("/servers", h.servers)

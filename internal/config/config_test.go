@@ -16,12 +16,17 @@ func TestLoad(t *testing.T) {
 		{"no port", map[string]string{"RESPAWN_ADDR": "localhost"}, "RESPAWN_ADDR"},
 		{"public URL with a path", map[string]string{"RESPAWN_PUBLIC_URL": "https://example.com/panel"}, "RESPAWN_PUBLIC_URL"},
 		{"odd proxy", map[string]string{"RESPAWN_TRUSTED_PROXIES": "10.0.0.0/8, caddy"}, "caddy"},
+		{"unknown way to sign in", map[string]string{"RESPAWN_AUTH": "ldap"}, "RESPAWN_AUTH"},
+		{"SSO without a group", map[string]string{
+			"RESPAWN_AUTH": "oidc", "RESPAWN_PUBLIC_URL": "https://respawn.example.com", "RESPAWN_OIDC_ISSUER": "https://auth.example.com/",
+			"RESPAWN_OIDC_CLIENT_ID": "respawn", "RESPAWN_OIDC_CLIENT_SECRET": "secret",
+		}, "RESPAWN_OIDC_GROUP"},
 		{"endless session", map[string]string{"RESPAWN_SESSION_DAYS": "0"}, "RESPAWN_SESSION_DAYS"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// make exports the developer's .env: start every case from the same place
-			for _, k := range []string{"RESPAWN_ADDR", "RESPAWN_PUBLIC_URL", "RESPAWN_TRUSTED_PROXIES", "RESPAWN_SESSION_DAYS"} {
+			for _, k := range []string{"RESPAWN_ADDR", "RESPAWN_PUBLIC_URL", "RESPAWN_TRUSTED_PROXIES", "RESPAWN_SESSION_DAYS", "RESPAWN_AUTH", "RESPAWN_OIDC_GROUP"} {
 				t.Setenv(k, "")
 			}
 			t.Setenv("DATABASE_URL", "postgres://localhost/respawn")

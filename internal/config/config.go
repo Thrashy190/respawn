@@ -26,6 +26,25 @@ type Config struct {
 	TrustedProxies []string
 	// SessionLife is how long a sign-in lasts.
 	SessionLife time.Duration
+	// Auth is "local" (accounts kept by Respawn) or "oidc" (single sign-on).
+	Auth string
+	OIDC OIDC
+}
+
+// OIDC is the OpenID Connect provider people sign in with when Auth is "oidc".
+type OIDC struct {
+	// Issuer is kept exactly as given: the provider must name the same one, trailing slash included.
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	// Scopes are asked for besides openid.
+	Scopes []string
+	// GroupsClaim names the claim that lists a person's groups.
+	GroupsClaim string
+	// Group is the group a person must be in. It is required: everyone who gets in is an admin.
+	Group string
+	// Label names the provider on the sign-in button.
+	Label string
 }
 
 // Load reads the environment. It reports every wrong value at once, so a mistake shows at start and not at the
@@ -36,6 +55,16 @@ func Load() (Config, error) {
 		DatabaseURL:    env("DATABASE_URL", ""),
 		PublicURL:      strings.TrimRight(env("RESPAWN_PUBLIC_URL", ""), "/"),
 		TrustedProxies: list(env("RESPAWN_TRUSTED_PROXIES", "")),
+		Auth:           strings.ToLower(env("RESPAWN_AUTH", "local")),
+		OIDC: OIDC{
+			Issuer:       env("RESPAWN_OIDC_ISSUER", ""),
+			ClientID:     env("RESPAWN_OIDC_CLIENT_ID", ""),
+			ClientSecret: env("RESPAWN_OIDC_CLIENT_SECRET", ""),
+			Scopes:       list(env("RESPAWN_OIDC_SCOPES", "profile email")),
+			GroupsClaim:  env("RESPAWN_OIDC_GROUPS_CLAIM", "groups"),
+			Group:        env("RESPAWN_OIDC_GROUP", ""),
+			Label:        env("RESPAWN_OIDC_LABEL", "SSO"),
+		},
 	}
 
 	var errs []error
@@ -61,6 +90,20 @@ func Load() (Config, error) {
 	days, err := strconv.Atoi(env("RESPAWN_SESSION_DAYS", "7"))
 	if err != nil || days < 1 || days > 365 {
 		errs = append(errs, errors.New("RESPAWN_SESSION_DAYS must be a number from 1 to 365"))
+	}
+	switch cfg.Auth {
+	case "local":
+	case "oidc":
+		for name, value := range map[string]string{
+			"RESPAWN_PUBLIC_URL": cfg.PublicURL, "RESPAWN_OIDC_ISSUER": cfg.OIDC.Issuer, "RESPAWN_OIDC_CLIENT_ID": cfg.OIDC.ClientID,
+			"RESPAWN_OIDC_CLIENT_SECRET": cfg.OIDC.ClientSecret, "RESPAWN_OIDC_GROUP": cfg.OIDC.Group,
+		} {
+			if value == "" {
+				errs = append(errs, fmt.Errorf("RESPAWN_AUTH=oidc needs %s", name))
+			}
+		}
+	default:
+		errs = append(errs, fmt.Errorf("RESPAWN_AUTH must be local or oidc: got %q", cfg.Auth))
 	}
 	cfg.SessionLife = time.Duration(days) * 24 * time.Hour
 	return cfg, errors.Join(errs...)

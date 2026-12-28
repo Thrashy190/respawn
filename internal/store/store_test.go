@@ -57,13 +57,13 @@ func TestSessions(t *testing.T) {
 		t.Errorf("username = %q, want it in lower case", u.Username)
 	}
 	live, over := []byte("live"), []byte("over")
-	if err := st.CreateSession(ctx, over, u.ID, time.Now().Add(-time.Minute)); err != nil {
+	if err := st.CreateSession(ctx, over, u.ID, time.Now().Add(-time.Minute), ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.SessionUser(ctx, over); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("an ended session gave %v, want ErrNotFound", err)
 	}
-	if err := st.CreateSession(ctx, live, u.ID, time.Now().Add(time.Hour)); err != nil {
+	if err := st.CreateSession(ctx, live, u.ID, time.Now().Add(time.Hour), ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := st.SessionUser(ctx, live); err != nil || got.ID != u.ID {
@@ -74,5 +74,27 @@ func TestSessions(t *testing.T) {
 	}
 	if _, err := st.SessionUser(ctx, live); !errors.Is(err, store.ErrNotFound) {
 		t.Error("a new password left the old session open")
+	}
+}
+
+func TestSSOUser(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	if _, err := st.CreateUser(ctx, "ada", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := st.SSOUser(ctx, "https://auth.example.com/", "sub-1", "ada")
+	if err != nil {
+		t.Fatalf("a username that a local account has: %v", err)
+	}
+	again, err := st.SSOUser(ctx, "https://auth.example.com/", "sub-1", "lovelace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != first.ID || again.Username != "lovelace" || !again.SSO {
+		t.Errorf("second sign-in gave %+v, want the same account renamed", again)
+	}
+	if _, _, err := st.Credentials(ctx, "lovelace"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("an SSO account has credentials: %v", err)
 	}
 }
