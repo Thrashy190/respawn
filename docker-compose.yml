@@ -1,15 +1,53 @@
-# Respawn's Postgres, for development and the tests. Settings go in .env (copy .env.example).
+# Respawn and its Postgres. Settings go in .env (copy .env.example); docs/configuration.md explains them.
+#
+# The game servers are not here: Respawn creates their containers. They keep running when this stops or updates.
 name: respawn
 
 services:
+  respawn:
+    image: ${RESPAWN_IMAGE:-ghcr.io/thrashy190/respawn:latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://respawn:${POSTGRES_PASSWORD}@db:5432/respawn?sslmode=disable
+      RESPAWN_PUBLIC_URL: ${RESPAWN_PUBLIC_URL:-}
+      RESPAWN_TRUSTED_PROXIES: ${RESPAWN_TRUSTED_PROXIES:-}
+      RESPAWN_SESSION_DAYS: ${RESPAWN_SESSION_DAYS:-}
+      RESPAWN_AUTH: ${RESPAWN_AUTH:-}
+      RESPAWN_OIDC_ISSUER: ${RESPAWN_OIDC_ISSUER:-}
+      RESPAWN_OIDC_CLIENT_ID: ${RESPAWN_OIDC_CLIENT_ID:-}
+      RESPAWN_OIDC_CLIENT_SECRET: ${RESPAWN_OIDC_CLIENT_SECRET:-}
+      RESPAWN_OIDC_SCOPES: ${RESPAWN_OIDC_SCOPES:-}
+      RESPAWN_OIDC_GROUPS_CLAIM: ${RESPAWN_OIDC_GROUPS_CLAIM:-}
+      RESPAWN_OIDC_GROUP: ${RESPAWN_OIDC_GROUP:-}
+      RESPAWN_OIDC_LABEL: ${RESPAWN_OIDC_LABEL:-}
+      RESPAWN_GAME_BIND: ${RESPAWN_GAME_BIND:-}
+      RESPAWN_PORTS: ${RESPAWN_PORTS:-}
+      RESPAWN_MAX_MEMORY_MB: ${RESPAWN_MAX_MEMORY_MB:-}
+      RESPAWN_BACKUP_HOURS: ${RESPAWN_BACKUP_HOURS:-}
+      RESPAWN_BACKUP_KEEP: ${RESPAWN_BACKUP_KEEP:-}
+    ports:
+      # 127.0.0.1 keeps the panel to this machine, or to a reverse proxy on it
+      - "${RESPAWN_BIND:-127.0.0.1}:${RESPAWN_PORT:-8080}:8080"
+    volumes:
+      - data:/data # the backups
+      # Whoever controls the panel controls this Docker: see SECURITY.md
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    depends_on:
+      db:
+        condition: service_healthy
+
   db:
     image: postgres:18-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: respawn
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env (copy .env.example)}
       POSTGRES_DB: respawn
     ports:
+      # Only for development and the tests; Respawn reaches it inside the Compose network
       - "127.0.0.1:${RESPAWN_DB_PORT:-5434}:5432"
     volumes:
       - db-data:/var/lib/postgresql
@@ -20,4 +58,5 @@ services:
       retries: 15
 
 volumes:
+  data:
   db-data:

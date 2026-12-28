@@ -27,6 +27,7 @@ const usage = `respawn — a panel for game servers
 
   respawn serve                 start the panel
   respawn version
+  respawn healthcheck           say whether the panel on this machine works
 
   respawn user list             list the accounts
   respawn user add NAME         create an account; asks for its password
@@ -47,6 +48,8 @@ func main() {
 		fmt.Print(usage)
 	case "serve":
 		err = serve()
+	case "healthcheck":
+		err = healthcheck()
 	case "user":
 		err = userCommand(os.Args[2:])
 	default:

@@ -1,0 +1,38 @@
+# Configuration
+
+Settings are environment variables. With Docker Compose they go in `.env`, next to `docker-compose.yml`; run `docker compose up -d` after changing one. A wrong value stops Respawn at start, and the log names every one that is wrong.
+
+## Docker Compose
+
+| Variable | Default | What it does |
+|---|---|---|
+| `POSTGRES_PASSWORD` | required | Password of Respawn's own database. Changing it later does not change it in a database that already exists |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | Docker's socket on the machine. Rootless: `/run/user/1000/docker.sock` |
+| `RESPAWN_BIND` | `127.0.0.1` | Address of the machine where the panel answers |
+| `RESPAWN_PORT` | `8080` | Its port |
+| `RESPAWN_DB_PORT` | `5434` | Port of Postgres on this machine only, for development |
+| `RESPAWN_IMAGE` | `ghcr.io/thrashy190/respawn:latest` | Another image, such as `respawn:local` from `make docker` |
+
+## The panel
+
+| Variable | Default | What it does |
+|---|---|---|
+| `RESPAWN_PUBLIC_URL` | none | The address people open, without a path. With `https://` the session cookie travels only over HTTPS. Single sign-on needs it |
+| `RESPAWN_TRUSTED_PROXIES` | none | Addresses or ranges of your reverse proxy. Without it, everyone behind the proxy shares one limit of failed sign-ins |
+| `RESPAWN_SESSION_DAYS` | `7` | How long a sign-in lasts, 1 to 365 |
+
+`RESPAWN_AUTH` and `RESPAWN_OIDC_*` are in [authentication.md](authentication.md).
+
+## The game servers
+
+| Variable | Default | What it does |
+|---|---|---|
+| `RESPAWN_GAME_BIND` | `127.0.0.1` | Address of the machine where they answer. `0.0.0.0` is every network the machine is on, and Docker opens the port past firewalls like ufw. It counts from each server's next start |
+| `RESPAWN_PORTS` | `25565-25574` | One port for each server, so this is also how many there can be |
+| `RESPAWN_MAX_MEMORY_MB` | `8192` | The most one server may ask for. Its container may use 1 GB more, which Java needs besides the game |
+| `RESPAWN_BACKUP_HOURS` | `24` | How often a server that is on is backed up; `0` is never |
+| `RESPAWN_BACKUP_KEEP` | `7` | How many automatic backups each server keeps. The ones you make are never deleted by themselves |
+
+## Without Compose
+
+The binary reads the same variables, plus `DATABASE_URL` (required), `DOCKER_HOST`, `RESPAWN_ADDR` (default `127.0.0.1:8080`) and `RESPAWN_DATA_DIR` (default `data`), where backups go.
