@@ -18,7 +18,8 @@ Respawn talks to Docker through its socket. The API only offers what the panel d
 
 - Every account is an admin, so there are none for players. Passwords are kept as Argon2id hashes and sessions as SHA-256 hashes. With single sign-on, a group is required.
 - Game servers run in containers without privileges, with a memory limit, on a network where they cannot reach each other. They can reach the internet, which they need.
-- Only people on the whitelist can join, with their identity checked by Mojang. The remote console (RCON) is never published.
+- Only people on the whitelist can join, with their identity checked by Mojang (Java) or Microsoft (Bedrock). The remote console is never published.
+- The router, which strangers do reach, runs without privileges, Docker or the database. It can only read which address goes to which server.
 
 ## What it does not protect against
 

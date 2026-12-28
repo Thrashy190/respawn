@@ -4,7 +4,7 @@
 
 # Respawn
 
-Run Minecraft servers for your friends on your own machine, from a web page.
+Run game servers for your friends on your own machine, from a web page. Minecraft for now, and made so more games can be added.
 
 [![CI](https://github.com/Thrashy190/respawn/actions/workflows/ci.yml/badge.svg)](https://github.com/Thrashy190/respawn/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Thrashy190/respawn)](https://github.com/Thrashy190/respawn/releases/latest)
@@ -18,7 +18,8 @@ Run Minecraft servers for your friends on your own machine, from a web page.
 
 ## What it does
 
-- **Create servers** of Minecraft Java 1.17 or later, with Paper, Fabric or the plain game, and start and stop them.
+- **Create servers** of Minecraft Java 1.17 or later (Paper, Fabric or the plain game) and Minecraft Bedrock, for consoles and phones. Choose the seed, and start and stop them.
+- **An address for each world**, such as `survival.play.example.com`, that works as soon as you create it (Java).
 - **Choose who plays.** Add people by their Minecraft name. They need no account in Respawn, and nobody else can join.
 - **Mods and plugins** from Modrinth, searched and added from the panel with whatever they depend on.
 - **A dashboard** with who is playing, the memory and disk left, and the latest backups.
@@ -26,7 +27,7 @@ Run Minecraft servers for your friends on your own machine, from a web page.
 - **Backups** every day while a server is on, and whenever you ask. Download them, or go back to one with a click.
 - **Sign in** with accounts kept by Respawn, or with your OpenID Connect provider (Authentik, Keycloak…).
 
-What it does not do: Bedrock (consoles and phones), waking a server when someone joins, turning an empty one off, or importing a world made elsewhere. It also does not open anything to the internet: [letting players in](docs/deployment.md#letting-players-in) explains how to.
+What it does not do: Java and Bedrock players in the same world, waking a server when someone joins, turning an empty one off, or importing a world made elsewhere. It also does not open anything to the internet: [letting players in](docs/deployment.md#letting-players-in) explains how to.
 
 ## How it fits together
 
@@ -86,4 +87,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[MIT](LICENSE). Respawn is not made by or associated with Mojang or Microsoft. Running a server means accepting [Minecraft's EULA](https://aka.ms/MinecraftEULA), which the panel asks for. The servers run in [itzg/minecraft-server](https://github.com/itzg/docker-minecraft-server).
+[MIT](LICENSE). Respawn is not made by or associated with Mojang or Microsoft. Running a server means accepting [Minecraft's EULA](https://aka.ms/MinecraftEULA), which the panel asks for. The servers run in [itzg/minecraft-server](https://github.com/itzg/docker-minecraft-server) and [itzg/minecraft-bedrock-server](https://github.com/itzg/docker-minecraft-bedrock-server).

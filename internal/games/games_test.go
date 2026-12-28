@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net/http"
-	"net/http/httptest"
+	"maps"
+	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -109,11 +111,8 @@ func (f *fakeDocker) Exec(_ context.Context, name string, cmd ...string) (string
 	if f.containers[name].State != "running" {
 		return "", docker.ErrNoContainer
 	}
-	command := strings.Join(cmd[2:], " ") // after rcon-cli --
+	command := strings.Join(cmd[1:], " ")
 	f.commands = append(f.commands, command)
-	if command == "list" {
-		return "There are 1 of a max of 10 players online: \u00a7aAda\n", nil
-	}
 	return "", nil
 }
 func (f *fakeDocker) Logs(_ context.Context, _ string, _ int, w io.Writer) error {
@@ -131,66 +130,78 @@ func (f *fakeDocker) Import(_ context.Context, name, _ string, r io.Reader) erro
 	return err
 }
 
-// fakeCatalog answers like the projects' own services, from this machine.
-func fakeCatalog(t *testing.T) *Catalog {
-	mux := http.NewServeMux()
-	answer := func(path, body string) {
-		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+// chess is a game made up for these tests: nothing in this package may depend on a real one.
+type chess struct{}
+
+func (chess) Traits() Traits {
+	return Traits{ID: "chess", Name: "Chess", Operators: true, ByName: true, Options: []Option{{ID: "seed", Name: "Seed", MaxLength: 10}},
+		Software: []Software{{ID: "club", Name: "Club", Mods: "sets"}, {ID: "plain", Name: "Plain"}}}
+}
+func (chess) Versions(context.Context, string) ([]string, error) { return []string{"3", "2", "1"}, nil }
+func (chess) Older(a, b string) bool                             { return a < b }
+func (chess) SendsName(version string) bool                      { return version == "3" }
+func (chess) Container(s store.Server, players []store.Player, _ []store.Mod) Container {
+	env := []string{"SEED=" + s.Options["seed"]}
+	for _, p := range players {
+		env = append(env, "PLAYER="+p.Name)
 	}
-	answer("/mojang", `{"versions":[{"id":"26.4.1"},{"id":"26.4.1-rc-4"},{"id":"1.21.11"},{"id":"1.8.9"}]}`)
-	answer("/paper", `{"versions":{"1.21":["1.21.9","1.21.11","1.21.11-rc3"],"26.4":["26.4.1","26.4"],"1.16":["1.16.5"]}}`)
-	answer("/fabric", `[{"version":"26.4.1","stable":true},{"version":"26.4-pre-3","stable":false}]`)
-	answer("/profiles/ada", `{"id":"853c80ef3c3749fdaa49938b674adae6","name":"Ada"}`)
-	answer("/modrinth/search", `{"hits":[{"project_id":"P1","slug":"lithium","title":"Lithium","client_side":"optional"}]}`)
-	answer("/modrinth/project/P1", `{"id":"P1","slug":"lithium","title":"Lithium","client_side":"required"}`)
-	mux.HandleFunc("/modrinth/project/P1/version", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("game_versions") == `["1.21.11"]` {
-			_, _ = w.Write([]byte(`[{"id":"v1"}]`))
-			return
-		}
-		_, _ = w.Write([]byte(`[]`))
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	c := NewCatalog()
-	c.Mojang, c.Paper, c.Fabric = srv.URL+"/mojang", srv.URL+"/paper", srv.URL+"/fabric"
-	c.Profiles, c.Modrinth = srv.URL+"/profiles/", srv.URL+"/modrinth"
-	return c
+	return Container{Image: "chess", Env: env, DataDir: "/data", Port: 64, UDP: s.Software == "plain", ExtraMB: 100, Skip: []string{"data/libraries/"}}
+}
+func (chess) FindPlayer(_ context.Context, name string) (store.Player, error) {
+	if strings.ToLower(name) != "ada" {
+		return store.Player{}, Invalid("nobody is called %s", name)
+	}
+	return store.Player{UUID: "853c80ef3c3749fdaa49938b674adae6", Name: "Ada"}, nil
+}
+func (chess) say(ctx context.Context, sh Shell, words ...string) error {
+	_, err := sh.Exec(ctx, append([]string{"tell"}, words...)...)
+	return err
+}
+func (c chess) Allow(ctx context.Context, sh Shell, p store.Player, in bool) error {
+	return c.say(ctx, sh, map[bool]string{true: "let in", false: "keep out"}[in], p.Name)
+}
+func (c chess) SetOp(ctx context.Context, sh Shell, p store.Player, op bool) error {
+	return c.say(ctx, sh, map[bool]string{true: "op", false: "deop"}[op], p.Name)
+}
+func (chess) Online(context.Context, Shell) (*Online, error) {
+	return &Online{Count: 1, Names: []string{"Ada"}}, nil
+}
+func (chess) Refuse(name string) error {
+	if name == "stop" {
+		return Invalid("no")
+	}
+	return nil
+}
+func (c chess) Command(ctx context.Context, sh Shell, command string) (string, error) {
+	return "done", c.say(ctx, sh, command)
+}
+func (c chess) Hold(ctx context.Context, sh Shell) (Held, error) {
+	return Held{Sizes: map[string]int64{"data/world/db/1": 3}, Folder: "data/world/db/"}, c.say(ctx, sh, "hold")
+}
+func (c chess) Release(ctx context.Context, sh Shell) error { return c.say(ctx, sh, "release") }
+
+func (chess) SearchMods(context.Context, string, string, string) ([]Found, error) {
+	return []Found{{Mod: store.Mod{ProjectID: "P1", Title: "Marble"}}}, nil
+}
+func (chess) Mod(_ context.Context, id string) (store.Mod, error) {
+	if id != "P1" {
+		return store.Mod{}, Invalid("there is none")
+	}
+	return store.Mod{ProjectID: "P1", Slug: "marble", Title: "Marble", OnClient: true}, nil
+}
+func (chess) ModFits(_ context.Context, _, _, version string) (bool, error) {
+	return version == "2", nil
 }
 
 func newTestManager(t *testing.T) (*Manager, *fakeDocker) {
 	d := newFakeDocker()
-	m := NewManager(storetest.Open(t), d, fakeCatalog(t), Config{FirstPort: 25565, LastPort: 25570, MaxMemoryMB: 8192, Network: "test", BackupDir: t.TempDir(), BackupEvery: time.Hour, BackupKeep: 2})
+	m := NewManager(storetest.Open(t), d, []Game{{ID: "chess", Name: "Chess", Editions: []Edition{chess{}}}}, Config{FirstPort: 25565, LastPort: 25570, MaxMemoryMB: 8192, Network: "test", BackupDir: t.TempDir(), BackupEvery: time.Hour, BackupKeep: 2})
 	t.Cleanup(m.Close)
 	return m, d
 }
 
 func newServer() store.NewServer {
-	return store.NewServer{Name: "Survival", Software: "paper", Version: "1.21.11", MemoryMB: 2048, MaxPlayers: 10}
-}
-
-func TestCatalog(t *testing.T) {
-	c := fakeCatalog(t)
-	got, err := c.Versions(context.Background(), "paper")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"26.4.1", "26.4", "1.21.11", "1.21.9"}; !slices.Equal(got, want) {
-		t.Errorf("Versions = %v, want %v", got, want)
-	}
-	if _, err := c.Versions(context.Background(), "bukkit"); err == nil {
-		t.Error("an unknown software was accepted")
-	}
-}
-
-func TestJavaFor(t *testing.T) {
-	for version, want := range map[string]string{
-		"1.17": "java17", "1.20.4": "java17", "1.20.5": "java21", "1.21": "java21", "1.21.11": "java21", "26.1.1": "java25", "26.4.1": "java25",
-	} {
-		if got := javaFor(version); got != want {
-			t.Errorf("javaFor(%s) = %s, want %s", version, got, want)
-		}
-	}
+	return store.NewServer{Name: "Survival", Software: "club", Version: "2", MemoryMB: 2048, MaxPlayers: 10}
 }
 
 func TestLife(t *testing.T) {
@@ -219,8 +230,8 @@ func TestLife(t *testing.T) {
 	if s, _ = m.Get(ctx, s.ID); s.State != "running" {
 		t.Errorf("after starting it is %s", s.State)
 	}
-	spec := d.specs[containerName(s.Server)]
-	if spec.MemoryMB != 2048+overheadMB || spec.HostPort != 25565 || !slices.Contains(spec.Env, "ONLINE_MODE=TRUE") {
+	spec := d.specs["respawn-chess-survival-"+s.ID[:4]]
+	if spec.MemoryMB != 2048+100 || spec.HostPort != 25565 || spec.Port != 64 || spec.Protocol != "tcp" {
 		t.Errorf("odd container: %+v", spec)
 	}
 
@@ -252,7 +263,7 @@ func TestFailuresAreShown(t *testing.T) {
 		t.Errorf("state %s, problem %q", s.State, s.Problem)
 	}
 
-	d.set(containerName(s.Server), docker.Container{State: "restarting", ExitCode: 137})
+	d.set(containerName("chess", s.Server), docker.Container{State: "restarting", ExitCode: 137})
 	d.createErr = nil
 	m.failed = map[string]string{}
 	if s, _ = m.Get(ctx, s.ID); s.State != "crashing" || !strings.Contains(s.Problem, "memory") {
@@ -266,8 +277,10 @@ func TestWrongSettings(t *testing.T) {
 	for name, change := range map[string]func(*store.NewServer){
 		"name":     func(s *store.NewServer) { s.Name = "x\nOPS=eve" },
 		"memory":   func(s *store.NewServer) { s.MemoryMB = 64000 },
-		"version":  func(s *store.NewServer) { s.Version = "1.21.11-rc3" },
+		"version":  func(s *store.NewServer) { s.Version = "2-beta" },
 		"software": func(s *store.NewServer) { s.Software = "bukkit" },
+		"option":   func(s *store.NewServer) { s.Options = map[string]string{"cheats": "on"} },
+		"seed":     func(s *store.NewServer) { s.Options = map[string]string{"seed": "x\ny"} },
 	} {
 		in := newServer()
 		change(&in)
@@ -280,7 +293,7 @@ func TestWrongSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	older, newer := "1.21.9", "26.4.1"
+	older, newer := "1", "3"
 	if _, err := m.Update(ctx, s.ID, store.ServerPatch{Version: &older}); err == nil {
 		t.Error("going back a version was accepted")
 	}
@@ -329,7 +342,7 @@ func TestPlayers(t *testing.T) {
 	if err := m.RemovePlayer(ctx, s.ID, list[0].UUID); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"whitelist add Ada", "op Ada", "deop Ada", "whitelist remove Ada"}
+	want := []string{"let in Ada", "op Ada", "deop Ada", "keep out Ada"}
 	if !slices.Equal(d.commands, want) {
 		t.Errorf("the game was told %q, want %q", d.commands, want)
 	}
@@ -338,12 +351,71 @@ func TestPlayers(t *testing.T) {
 	}
 }
 
-func TestListsReachTheContainer(t *testing.T) {
-	spec := minecraftSpec(store.Server{Version: "26.4.1"}, []store.Player{{UUID: "u1"}, {UUID: "u2", Op: true}}, []store.Mod{{ProjectID: "P1"}, {ProjectID: "P2"}}, Config{})
-	for _, want := range []string{"WHITELIST=u1,u2", "OPS=u2", "MODRINTH_PROJECTS=P1:alpha+,P2:alpha+"} {
-		if !slices.Contains(spec.Env, want) {
-			t.Errorf("%s is missing from %q", want, spec.Env)
+func TestChoicesReachTheContainer(t *testing.T) {
+	m, d := newTestManager(t)
+	ctx := context.Background()
+	in := newServer()
+	in.Software, in.Options = "plain", map[string]string{"seed": " -42 "}
+	s, err := m.Create(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddPlayer(ctx, s.ID, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.tasks.Wait()
+	spec := d.specs[containerName("chess", s.Server)]
+	if !slices.Equal(spec.Env, []string{"SEED=-42", "PLAYER=Ada"}) || spec.Protocol != "udp" {
+		t.Errorf("container = %+v", spec)
+	}
+}
+
+func TestAddresses(t *testing.T) {
+	m, _ := newTestManager(t)
+	m.cfg.Domain, m.cfg.JoinPort, m.cfg.JoinSRV, m.cfg.RoutesFile = "play.example.com", 9000, true, filepath.Join(t.TempDir(), "sub", "routes.json")
+	m.cfg.Bind = netip.MustParseAddr("0.0.0.0")
+	ctx := context.Background()
+	routes := func() string {
+		b, err := os.ReadFile(m.cfg.RoutesFile)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return strings.Join(strings.Fields(string(b)), "")
+	}
+	in := newServer()
+	in.Name = "My World"
+	s, err := m.Create(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Join != "my-world.play.example.com:9000" {
+		t.Errorf("join = %s: this version needs the port", s.Join)
+	}
+	if want := `{"my-world.play.example.com":{"name":"MyWorld","address":"127.0.0.1:25565"}}`; routes() != want {
+		t.Errorf("routes = %s", routes())
+	}
+	in.Name = "my-world"
+	var wrong *InvalidError
+	if _, err := m.Create(ctx, in); !errors.As(err, &wrong) {
+		t.Errorf("a second server with the same address gave %v", err)
+	}
+	name, newer := "Other", "3"
+	if s, err = m.Update(ctx, s.ID, store.ServerPatch{Name: &name, Version: &newer}); err != nil || s.Join != "other.play.example.com" {
+		t.Errorf("after renaming: %q, %v", s.Join, err)
+	}
+	mine := "mc.example.org"
+	if s, _ = m.Update(ctx, s.ID, store.ServerPatch{Address: &mine}); s.Join != mine {
+		t.Errorf("join = %s, want the address someone wrote", s.Join)
+	}
+	if err := m.Delete(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.tasks.Wait()
+	if routes() != "{}" {
+		t.Errorf("after deleting it, routes = %s", routes())
 	}
 }
 
@@ -351,7 +423,7 @@ func TestCommandsLeftToThePanel(t *testing.T) {
 	m, d := newTestManager(t)
 	ctx := context.Background()
 	s := startedServer(t, m)
-	for _, c := range []string{"stop", "/STOP", "whitelist off", "op eve", "say hi\nop eve", ""} {
+	for _, c := range []string{"stop", "/STOP", "say hi\nstop", ""} {
 		if _, err := m.Command(ctx, s.ID, c); err == nil {
 			t.Errorf("%q was accepted", c)
 		}
@@ -386,13 +458,13 @@ func TestBackupAndRestore(t *testing.T) {
 	m, d := newTestManager(t)
 	ctx := context.Background()
 	s := startedServer(t, m)
-	d.files = tarOf(t, map[string]string{"data/world/level.dat": "the old world", "data/libraries/x.jar": "big"})
+	d.files = tarOf(t, map[string]string{"data/world/level.dat": "the old world", "data/libraries/x.jar": "big", "data/world/db/1": "abcdef", "data/world/db/2": "new"})
 
 	if err := m.CreateBackup(ctx, s.ID); err != nil {
 		t.Fatal(err)
 	}
 	m.tasks.Wait()
-	if want := []string{"save-off", "save-all flush", "save-on"}; !slices.Equal(d.commands, want) {
+	if want := []string{"hold", "release"}; !slices.Equal(d.commands, want) {
 		t.Errorf("the game was told %q, want %q", d.commands, want)
 	}
 	list, err := m.Backups(ctx, s.ID)
@@ -412,13 +484,22 @@ func TestBackupAndRestore(t *testing.T) {
 	if d.volumes[before.Volume] || !d.volumes[got.Volume] {
 		t.Errorf("volumes = %v", d.volumes)
 	}
-	r := tar.NewReader(bytes.NewReader(d.imported[containerName(s.Server)]))
-	h, err := r.Next()
-	if err != nil || h.Name != "data/world/level.dat" {
-		t.Fatalf("the first file restored is %+v, %v", h, err)
+	got2 := map[string]string{}
+	r := tar.NewReader(bytes.NewReader(d.imported[containerName("chess", s.Server)]))
+	for {
+		h, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(r)
+		got2[h.Name] = string(b)
 	}
-	if _, err := r.Next(); err != io.EOF {
-		t.Error("what the server downloads again was in the backup")
+	// Without what is downloaded again, and only what the game said was safe of its database
+	if want := map[string]string{"data/world/level.dat": "the old world", "data/world/db/1": "abc"}; !maps.Equal(got2, want) {
+		t.Errorf("restored %v, want %v", got2, want)
 	}
 	if list, _ = m.Backups(ctx, s.ID); len(list) != 2 || !list[0].Automatic {
 		t.Errorf("no copy was kept of the world before restoring: %+v", list)
@@ -456,7 +537,7 @@ func TestMods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if found, err := m.SearchMods(ctx, s.ID, "lith"); err != nil || len(found) != 1 || found[0].Title != "Lithium" {
+	if found, err := m.SearchMods(ctx, s.ID, "lith"); err != nil || len(found) != 1 || found[0].Title != "Marble" {
 		t.Errorf("search = %+v, %v", found, err)
 	}
 	var wrong *InvalidError
@@ -472,8 +553,8 @@ func TestMods(t *testing.T) {
 	if err != nil || len(mods) != 1 || !mods[0].OnClient {
 		t.Fatalf("Mods = %+v, %v", mods, err)
 	}
-	newer := "26.4.1"
-	if _, err := m.Update(ctx, s.ID, store.ServerPatch{Version: &newer}); err == nil || !strings.Contains(err.Error(), "Lithium") {
+	newer := "3"
+	if _, err := m.Update(ctx, s.ID, store.ServerPatch{Version: &newer}); err == nil || !strings.Contains(err.Error(), "Marble") {
 		t.Errorf("a version the mod does not have gave %v", err)
 	}
 	if err := m.RemoveMod(ctx, s.ID, "P1"); err != nil {
@@ -484,13 +565,13 @@ func TestMods(t *testing.T) {
 	}
 
 	in := newServer()
-	in.Name, in.Software = "Plain", "vanilla"
+	in.Name, in.Software = "Plain", "plain"
 	plain, err := m.Create(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := m.AddMod(ctx, plain.ID, "P1"); !errors.As(err, &wrong) {
-		t.Errorf("a mod on vanilla gave %v", err)
+		t.Errorf("a mod where there are none gave %v", err)
 	}
 }
 
@@ -557,7 +638,7 @@ func TestContainerFollowsTheServersName(t *testing.T) {
 	}
 	m.tasks.Wait()
 	restart()
-	want := "respawn-minecraft-mundo-de-and-2-" + s.ID[:4]
+	want := "respawn-chess-mundo-de-and-2-" + s.ID[:4]
 	if len(d.containers) != 1 || d.containers[want].State != "running" {
 		t.Errorf("containers = %+v, want only %s", d.containers, want)
 	}

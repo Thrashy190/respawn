@@ -15,6 +15,8 @@ import (
 	"github.com/Thrashy190/respawn/internal/config"
 	"github.com/Thrashy190/respawn/internal/docker"
 	"github.com/Thrashy190/respawn/internal/games"
+	"github.com/Thrashy190/respawn/internal/games/minecraft"
+	"github.com/Thrashy190/respawn/internal/games/minecraft/router"
 	"github.com/Thrashy190/respawn/internal/server"
 	"github.com/Thrashy190/respawn/internal/store"
 	"github.com/Thrashy190/respawn/web"
@@ -26,6 +28,7 @@ var version = "dev"
 const usage = `respawn — a panel for game servers
 
   respawn serve                 start the panel
+  respawn router                send Minecraft players to the server whose address they typed
   respawn version
   respawn healthcheck           say whether the panel on this machine works
 
@@ -48,6 +51,8 @@ func main() {
 		fmt.Print(usage)
 	case "serve":
 		err = serve()
+	case "router":
+		err = route()
 	case "healthcheck":
 		err = healthcheck()
 	case "user":
@@ -79,6 +84,13 @@ func openStore(ctx context.Context) (config.Config, *store.Store, error) {
 	return cfg, st, nil
 }
 
+func route() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	cfg := config.LoadRouter()
+	return router.Serve(ctx, cfg.RouterAddr, cfg.RoutesFile)
+}
+
 func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -100,8 +112,9 @@ func serve() error {
 	if err := dock.Ping(ctx); err != nil {
 		return fmt.Errorf("can't reach Docker: check DOCKER_HOST: %w", err)
 	}
-	manager := games.NewManager(st, dock, games.NewCatalog(), games.Config{
+	manager := games.NewManager(st, dock, []games.Game{minecraft.Game()}, games.Config{
 		Bind: cfg.GameBind, FirstPort: cfg.FirstPort, LastPort: cfg.LastPort, MaxMemoryMB: cfg.MaxMemoryMB, Network: "respawn-games",
+		Domain: cfg.Domain, JoinPort: cfg.JoinPort, JoinSRV: cfg.JoinSRV, RoutesFile: cfg.RoutesFile,
 		BackupDir: filepath.Join(cfg.DataDir, "backups"), BackupEvery: cfg.BackupEvery, BackupKeep: cfg.BackupKeep,
 	})
 	defer manager.Close()

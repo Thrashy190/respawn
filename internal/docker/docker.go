@@ -58,6 +58,10 @@ type Spec struct {
 	HostIP   netip.Addr
 	HostPort int
 	Port     int
+	// Protocol of both ports is tcp or udp.
+	Protocol string
+	// Entrypoint replaces the image's own, unless it is nil.
+	Entrypoint []string
 	// MemoryMB is the most memory everything in the container can use.
 	MemoryMB int
 }
@@ -105,7 +109,7 @@ func (c *Client) EnsureNetwork(ctx context.Context, name string) error {
 
 // Create makes a container without starting it. Docker starts it again after a crash or a reboot, until Stop.
 func (c *Client) Create(ctx context.Context, s Spec) error {
-	port, err := network.ParsePort(strconv.Itoa(s.Port) + "/tcp")
+	port, err := network.ParsePort(strconv.Itoa(s.Port) + "/" + s.Protocol)
 	if err != nil {
 		return err
 	}
@@ -115,6 +119,7 @@ func (c *Client) Create(ctx context.Context, s Spec) error {
 		Name: s.Name,
 		Config: &container.Config{
 			Image:        s.Image,
+			Entrypoint:   s.Entrypoint,
 			Env:          s.Env,
 			ExposedPorts: network.PortSet{port: {}},
 			Labels:       map[string]string{Label: s.ServerID},

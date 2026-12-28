@@ -1,4 +1,6 @@
-const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
+import { findKind, type Game } from "./api";
+
+export const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 /** How each state reads, and the colour that goes with it. */
 export function describeState(state: string): { label: string; tone: "on" | "off" | "wait" | "bad" } {
@@ -32,7 +34,14 @@ export function size(bytes: number): string {
   return `${i > 0 && bytes < 10 ? bytes.toFixed(1) : Math.round(bytes)} ${units[i]}`;
 }
 
-export const software: Record<string, string> = { paper: "Paper", fabric: "Fabric", vanilla: "Vanilla" };
+/** Splits servers by game, in the order the games come. The ones of no known game go last. */
+export function byGame<S extends { software: string }>(games: Game[], servers: S[]): { id: string; name: string; servers: S[] }[] {
+  const of = (s: S) => findKind(games, s.software)?.game.id;
+  return [
+    ...games.map((g) => ({ id: g.id, name: g.name, servers: servers.filter((s) => of(s) === g.id) })),
+    { id: "", name: "Other", servers: servers.filter((s) => !of(s)) },
+  ].filter((group) => group.servers.length > 0);
+}
 
 export const gigabytes = (mb: number) => `${+(mb / 1024).toFixed(1)} GB`;
 

@@ -59,6 +59,7 @@ func NewRouter(st Store, a *Auth, g *games.Manager, web fs.FS) http.Handler {
 	r.GET("/auth/oidc/callback", a.ssoCallback)
 
 	api := open.Group("", a.requireUser)
+	api.GET("/games", h.listGames)
 	api.GET("/versions", h.versions)
 	api.GET("/dashboard", h.dashboard)
 	api.GET("/servers", h.listServers)

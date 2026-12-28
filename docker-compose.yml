@@ -23,6 +23,10 @@ services:
       RESPAWN_GAME_BIND: ${RESPAWN_GAME_BIND:-}
       RESPAWN_PORTS: ${RESPAWN_PORTS:-}
       RESPAWN_MAX_MEMORY_MB: ${RESPAWN_MAX_MEMORY_MB:-}
+      RESPAWN_DOMAIN: ${RESPAWN_DOMAIN:-}
+      RESPAWN_JOIN_PORT: ${RESPAWN_JOIN_PORT:-}
+      RESPAWN_JOIN_SRV: ${RESPAWN_JOIN_SRV:-}
+      RESPAWN_ROUTES_FILE: /routes/routes.json
       RESPAWN_BACKUP_HOURS: ${RESPAWN_BACKUP_HOURS:-}
       RESPAWN_BACKUP_KEEP: ${RESPAWN_BACKUP_KEEP:-}
     ports:
@@ -30,6 +34,7 @@ services:
       - "${RESPAWN_BIND:-127.0.0.1}:${RESPAWN_PORT:-8080}:8080"
     volumes:
       - data:/data # the backups
+      - routes:/routes # which address is whose, for the router
       # Whoever controls the panel controls this Docker: see SECURITY.md
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
     cap_drop: [ALL]
@@ -57,6 +62,29 @@ services:
       timeout: 3s
       retries: 15
 
+  # Optional: gives every Minecraft Java server its own address on a single port (docs/deployment.md, "An address for
+  # each server"). COMPOSE_PROFILES=router turns it on. It is the part strangers talk to, so it gets nothing else: no
+  # Docker, no database, and only a file it can read.
+  router:
+    profiles: [router]
+    image: ${RESPAWN_IMAGE:-ghcr.io/thrashy190/respawn:latest}
+    command: [router]
+    restart: unless-stopped
+    # The machine's own network, because that is where the game servers answer
+    network_mode: host
+    environment:
+      RESPAWN_ROUTER_ADDR: ${RESPAWN_ROUTER_ADDR:-}
+      RESPAWN_ROUTES_FILE: /routes/routes.json
+    volumes:
+      - routes:/routes:ro
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    mem_limit: 128m
+    healthcheck:
+      disable: true # the image's asks the panel
+
   # Optional: lets players in through playit.gg (docs/deployment.md, "playit.gg"). COMPOSE_PROFILES=playit turns it on.
   playit:
     profiles: [playit]
@@ -74,5 +102,6 @@ services:
 
 volumes:
   playit:
+  routes:
   data:
   db-data:

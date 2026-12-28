@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,30 +66,33 @@ func (m *Manager) backup(ctx context.Context, s store.Server, automatic bool) er
 	name := s.Container
 	c, err := m.docker.Inspect(ctx, name)
 	if errors.Is(err, docker.ErrNoContainer) {
-		return invalid("there is nothing to back up until the server starts once")
+		return Invalid("there is nothing to back up until the server starts once")
 	}
 	if err != nil {
 		return err
 	}
+	k, err := m.kind(s.Software)
+	if err != nil {
+		return err
+	}
+	parts := k.edition.Container(s, nil, nil)
+	var held Held
 	if c.State == "running" {
-		// The game must not write while its files are read, or the copy could have half a change
-		if _, err := m.rcon(ctx, s.ID, "save-off"); err != nil {
-			return fmt.Errorf("pause saving: %w", err)
-		}
 		// Whatever happens, even Respawn stopping, the game has to save again
-		defer m.saveOn(context.WithoutCancel(ctx), s.ID)
-		if _, err := m.rcon(ctx, s.ID, "save-all", "flush"); err != nil {
+		defer m.release(context.WithoutCancel(ctx), s)
+		// The game must not write while its files are read, or the copy could have half a change
+		if held, err = k.edition.Hold(ctx, shell{m, s.ID}); err != nil {
 			return fmt.Errorf("save the world: %w", err)
 		}
 	}
 
 	b := store.Backup{ID: uuid.NewString(), ServerID: s.ID, Version: s.Version, Automatic: automatic}
-	files, err := m.docker.Export(ctx, name, dataDir)
+	files, err := m.docker.Export(ctx, name, parts.DataDir)
 	if err != nil {
 		return err
 	}
 	defer files.Close()
-	if b.SizeBytes, err = writeBackup(m.backupPath(b), files); err != nil {
+	if b.SizeBytes, err = writeBackup(m.backupPath(b), files, parts.Skip, held); err != nil {
 		return fmt.Errorf("write the backup: %w", err)
 	}
 	if err := m.store.CreateBackup(ctx, b); err != nil {
@@ -98,17 +102,21 @@ func (m *Manager) backup(ctx context.Context, s store.Server, automatic bool) er
 	return m.forgetOld(ctx, s.ID)
 }
 
-func (m *Manager) saveOn(ctx context.Context, id string) {
-	if _, err := m.rcon(ctx, id, "save-on"); err != nil && !errors.Is(err, ErrNotRunning) {
-		slog.Error("the game is not saving its world: restart it", "id", id, "err", err)
+// release lets the game save again.
+func (m *Manager) release(ctx context.Context, s store.Server) {
+	k, err := m.kind(s.Software)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := k.edition.Release(ctx, shell{m, s.ID}); err != nil && !errors.Is(err, ErrNotRunning) {
+		slog.Error("the game is not saving its world: restart it", "id", s.ID, "err", err)
 	}
 }
 
-// skipped is what a server downloads or makes again when it starts, and only makes backups bigger.
-var skipped = []string{"data/libraries/", "data/versions/", "data/cache/", "data/logs/"}
-
 // writeBackup compresses a tar into path, which appears only once it is complete.
-func writeBackup(path string, files io.Reader) (size int64, err error) {
+func writeBackup(path string, files io.Reader, skip []string, held Held) (size int64, err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return 0, err
 	}
@@ -134,13 +142,22 @@ func writeBackup(path string, files io.Reader) (size int64, err error) {
 		if err != nil {
 			return 0, err
 		}
-		if skip(h.Name) {
+		if slices.ContainsFunc(skip, func(p string) bool { return strings.HasPrefix(h.Name, p) }) {
 			continue
+		}
+		if h.Typeflag == tar.TypeReg && held.Sizes != nil {
+			size, ok := held.Sizes[h.Name]
+			switch {
+			case ok && size < h.Size:
+				h.Size = size
+			case !ok && strings.HasPrefix(h.Name, held.Folder):
+				continue
+			}
 		}
 		if err := out.WriteHeader(h); err != nil {
 			return 0, err
 		}
-		if _, err := io.Copy(out, in); err != nil {
+		if _, err := io.CopyN(out, in, h.Size); err != nil {
 			return 0, err
 		}
 	}
@@ -152,15 +169,6 @@ func writeBackup(path string, files io.Reader) (size int64, err error) {
 		return 0, err
 	}
 	return info.Size(), os.Rename(partial, path)
-}
-
-func skip(name string) bool {
-	for _, s := range skipped {
-		if strings.HasPrefix(name, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // forgetOld deletes the oldest automatic backups. The ones someone asked for stay until they delete them.
@@ -190,7 +198,7 @@ func (m *Manager) Restore(ctx context.Context, id, backupID string) error {
 		return err
 	}
 	if _, err := os.Stat(m.backupPath(b)); err != nil {
-		return invalid("the backup's file is missing")
+		return Invalid("the backup's file is missing")
 	}
 	return m.background(id, "restoring", func(ctx context.Context) error { return m.restore(ctx, id, b) })
 }
@@ -268,12 +276,13 @@ func (m *Manager) unpack(ctx context.Context, s store.Server, f io.Reader) error
 	return m.docker.Import(ctx, spec.Name, "/", zip)
 }
 
-// Run makes the automatic backups until ctx ends.
+// Run tells the router what there is and makes the automatic backups until ctx ends.
 func (m *Manager) Run(ctx context.Context) {
+	m.publishRoutes(ctx)
 	// A Respawn killed in the middle of a backup left the game without saving
 	if servers, err := m.store.Servers(ctx); err == nil {
 		for _, s := range servers {
-			m.saveOn(ctx, s.ID)
+			m.release(ctx, s)
 		}
 	}
 	if m.cfg.BackupEvery == 0 {

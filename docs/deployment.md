@@ -34,11 +34,24 @@ An HTTP tunnel, such as Cloudflare Tunnel, does not work: Minecraft does not spe
 
 Then write the address in the server's settings, so it is at hand when someone asks. Whichever way it is, only people on the whitelist get in.
 
+### An address for each server
+
+The game tells the server which address the player typed, so one port is enough for every Minecraft Java server. Respawn's router reads it and passes the connection on. You set it up once; servers made later work without touching it.
+
+1. In `.env`, add `router` to `COMPOSE_PROFILES` and set `RESPAWN_DOMAIN=play.example.com`. Run `docker compose up -d`.
+2. Point your tunnel at the router, `127.0.0.1:25500`, instead of at a server.
+3. In your DNS, add a record `*.play.example.com`: a `CNAME` to the tunnel's name. With Cloudflare, leave it as "DNS only".
+4. If the tunnel gives a port other than `25565`, set `RESPAWN_JOIN_PORT` to it. The panel then shows `survival.play.example.com:12345`.
+
+The port can be hidden with an SRV record, `_minecraft._tcp.survival.play.example.com`, one for each server. A single one for all of them, `*.play.example.com`, works where the DNS provider allows it; set `RESPAWN_JOIN_SRV=true` then. In both cases **players need Minecraft 26.4 or later**: older games follow the record but tell the router where it led and not what was typed.
+
+Bedrock does not say which address was typed: each of those servers needs a tunnel of its own (UDP) to the port its page shows.
+
 ### playit.gg
 
 1. Make an account at [playit.gg](https://playit.gg), add an agent of the Docker kind, and copy its secret key.
 2. In `.env`, add `COMPOSE_PROFILES=playit` and `PLAYIT_SECRET_KEY=` with the key, and run `docker compose up -d`.
-3. On playit.gg, give that agent a Minecraft Java tunnel with local address `127.0.0.1` and the port the server's page shows.
+3. On playit.gg, give that agent a tunnel with local address `127.0.0.1` and the port the server's page shows: a Minecraft Java one, or a Minecraft Bedrock one. With the router, one Java tunnel to `25500` serves every Java server.
 4. Write the address playit.gg gives you in the server's settings.
 
 The agent uses the machine's own network, so **whoever gets into your playit.gg account could point a tunnel at anything that answers on this machine**. Use two-step sign-in there.

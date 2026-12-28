@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { api, type FoundMod, type Mod, type Server, useAction, useApi } from "./api";
+import { api, type FoundMod, type Mod, type Server, useAction, useApi, useKind } from "./api";
 import { Problem } from "./ui";
 
 export function Mods({ server }: { server: Server }) {
@@ -8,7 +8,7 @@ export function Mods({ server }: { server: Server }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<FoundMod[]>();
   const action = useAction();
-  const what = server.software === "paper" ? "plugins" : "mods";
+  const what = useKind(server.software)?.software.mods || "mods";
 
   const search = (e: FormEvent) => {
     e.preventDefault();

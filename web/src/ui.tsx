@@ -25,6 +25,24 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
+/** One of a few things. The arrow keys move between them, like any group of radio buttons. */
+export function Choices(props: { label: string; hint?: string; value: string; from: { id: string; name: string }[]; onChange: (id: string) => void }) {
+  return (
+    <div className="field">
+      <span>{props.label}</span>
+      <div className="choices" role="radiogroup" aria-label={props.label}>
+        {props.from.map((o) => (
+          <label key={o.id}>
+            <input type="radio" name={props.label} checked={o.id === props.value} onChange={() => props.onChange(o.id)} />
+            {o.name}
+          </label>
+        ))}
+      </div>
+      {props.hint && <small>{props.hint}</small>}
+    </div>
+  );
+}
+
 /** A dialog over the page. The browser's own <dialog> keeps the focus inside and closes with Escape. */
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);

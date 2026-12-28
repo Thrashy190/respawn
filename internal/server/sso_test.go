@@ -25,7 +25,7 @@ func startSSO(t *testing.T) (*authtest.IdP, client) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.Config.Handler = NewRouter(st, a, games.NewManager(st, nil, games.NewCatalog(), games.Config{}), fstest.MapFS{"index.html": {Data: []byte("the app")}})
+	srv.Config.Handler = NewRouter(st, a, games.NewManager(st, nil, nil, games.Config{}), fstest.MapFS{"index.html": {Data: []byte("the app")}})
 	srv.Start()
 	t.Cleanup(srv.Close)
 	return idp, newBrowser(t, srv.URL)

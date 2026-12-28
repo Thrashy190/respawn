@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { api, type Player, type Server, useAction, useApi } from "./api";
+import { api, type Player, type Server, useAction, useApi, useKind } from "./api";
 import { Problem } from "./ui";
 
 export function Players({ server }: { server: Server }) {
@@ -7,6 +7,7 @@ export function Players({ server }: { server: Server }) {
   const { data, error, reload } = useApi<Player[]>(path);
   const [name, setName] = useState("");
   const action = useAction();
+  const edition = useKind(server.software)?.edition;
 
   const change = (method: string, at: string, body?: unknown) =>
     action.run(async () => {
@@ -20,14 +21,14 @@ export function Players({ server }: { server: Server }) {
 
   return (
     <section>
-      <p className="muted">Only these people can join. They need a Minecraft Java account, not one in Respawn.</p>
+      <p className="muted">Only these people can join. Each needs a {edition?.account ?? "game account"}, not an account in Respawn.</p>
       <form className="inline" onSubmit={add}>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Their name in Minecraft"
+          placeholder={`Name of their ${edition?.account ?? "game account"}`}
           aria-label="Player name"
-          maxLength={16}
+          maxLength={40}
           autoComplete="off"
           spellCheck={false}
         />
@@ -42,11 +43,13 @@ export function Players({ server }: { server: Server }) {
           <li key={p.uuid}>
             <strong>{p.name}</strong>
             {server.online?.names.includes(p.name) && <span className="state on">Playing</span>}
-            <label className="check end" title="Can use every command inside the game">
-              <input type="checkbox" checked={p.op} disabled={action.busy} onChange={(e) => change("PATCH", `/${p.uuid}`, { op: e.target.checked })} />
-              <span>Operator</span>
-            </label>
-            <button className="quiet" disabled={action.busy} onClick={() => change("DELETE", `/${p.uuid}`)}>
+            {edition?.operators && (
+              <label className="check end" title="Can use every command inside the game">
+                <input type="checkbox" checked={p.op} disabled={action.busy} onChange={(e) => change("PATCH", `/${p.uuid}`, { op: e.target.checked })} />
+                <span>Operator</span>
+              </label>
+            )}
+            <button className={edition?.operators ? "quiet" : "quiet end"} disabled={action.busy} onClick={() => change("DELETE", `/${p.uuid}`)}>
               Remove
             </button>
           </li>

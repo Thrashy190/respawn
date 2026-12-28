@@ -2,11 +2,6 @@ package games
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -21,52 +16,30 @@ type Found struct {
 	Downloads   int    `json:"downloads"`
 }
 
-// noMods says why a server takes none, or nil when it does.
-func noMods(s store.Server) error {
-	if s.Software == "vanilla" {
-		return invalid("vanilla has no mods: make a Paper or a Fabric server")
+// modder returns who knows the server's mods, or why it takes none.
+func (m *Manager) modder(ctx context.Context, id string) (store.Server, Modder, error) {
+	s, err := m.store.Server(ctx, id)
+	if err != nil {
+		return s, nil, err
 	}
-	return nil
+	k, err := m.kind(s.Software)
+	if err != nil {
+		return s, nil, err
+	}
+	mods, ok := k.edition.(Modder)
+	if !ok || k.Mods == "" {
+		return s, nil, Invalid("%s takes no mods", k.Name)
+	}
+	return s, mods, nil
 }
 
-// SearchMods looks on Modrinth for what works on the server: its software, its version, and on a server at all.
+// SearchMods looks for what works on the server.
 func (m *Manager) SearchMods(ctx context.Context, id, query string) ([]Found, error) {
-	s, err := m.store.Server(ctx, id)
+	s, mods, err := m.modder(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if err := noMods(s); err != nil {
-		return nil, err
-	}
-	// Modrinth joins the inner lists with "or" and the outer one with "and"
-	facets, _ := json.Marshal([][]string{
-		{"categories:" + s.Software},
-		{"versions:" + s.Version},
-		{"server_side:required", "server_side:optional"},
-	})
-	q := url.Values{"query": {query}, "limit": {"20"}, "facets": {string(facets)}}
-	var res struct {
-		Hits []struct {
-			ProjectID   string `json:"project_id"`
-			Slug        string
-			Title       string
-			Description string
-			IconURL     string `json:"icon_url"`
-			Downloads   int
-			ClientSide  string `json:"client_side"`
-		}
-	}
-	if err := getJSON(ctx, m.catalog.client, m.catalog.Modrinth+"/search?"+q.Encode(), &res); err != nil {
-		return nil, fmt.Errorf("search Modrinth: %w", err)
-	}
-	out := make([]Found, 0, len(res.Hits))
-	for _, h := range res.Hits {
-		out = append(out, Found{
-			Mod:         store.Mod{ProjectID: h.ProjectID, Slug: h.Slug, Title: h.Title, OnClient: h.ClientSide == "required"},
-			Description: h.Description, Icon: h.IconURL, Downloads: h.Downloads,
-		})
-	}
-	return out, nil
+	return mods.SearchMods(ctx, s.Software, s.Version, query)
 }
 
 func (m *Manager) Mods(ctx context.Context, id string) ([]store.Mod, error) {
@@ -77,60 +50,40 @@ var projectRule = regexp.MustCompile(`^[A-Za-z0-9]{1,16}$`)
 
 // AddMod puts a project on the server's list. It is downloaded, with what it depends on, at the next start.
 func (m *Manager) AddMod(ctx context.Context, id, projectID string) error {
-	s, err := m.store.Server(ctx, id)
+	s, mods, err := m.modder(ctx, id)
 	if err != nil {
-		return err
-	}
-	if err := noMods(s); err != nil {
 		return err
 	}
 	if !projectRule.MatchString(projectID) {
-		return invalid("that is not a Modrinth project")
+		return Invalid("that is not a mod")
 	}
-	var p struct {
-		ID         string
-		Slug       string
-		Title      string
-		ClientSide string `json:"client_side"`
-	}
-	err = getJSON(ctx, m.catalog.client, m.catalog.Modrinth+"/project/"+projectID, &p)
-	var status *statusError
-	if errors.As(err, &status) && status.code == http.StatusNotFound {
-		return invalid("that is not a Modrinth project")
-	}
+	mod, err := mods.Mod(ctx, projectID)
 	if err != nil {
-		return fmt.Errorf("ask Modrinth about a mod: %w", err)
+		return err
 	}
-	mod := store.Mod{ProjectID: p.ID, Slug: p.Slug, Title: p.Title, OnClient: p.ClientSide == "required"}
-	ok, err := m.catalog.modFits(ctx, mod.ProjectID, s.Software, s.Version)
+	ok, err := mods.ModFits(ctx, mod.ProjectID, s.Software, s.Version)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return invalid("%s has no version for %s %s", p.Title, s.Software, s.Version)
+		return Invalid("%s has no version for %s %s", mod.Title, s.Software, s.Version)
 	}
 	return m.store.AddMod(ctx, id, mod)
 }
 
-// modFits says whether a project has a version for a software and a Minecraft version.
-func (c *Catalog) modFits(ctx context.Context, projectID, software, version string) (bool, error) {
-	q := url.Values{"loaders": {`["` + software + `"]`}, "game_versions": {`["` + version + `"]`}}
-	var versions []struct{ ID string }
-	if err := getJSON(ctx, c.client, c.Modrinth+"/project/"+projectID+"/version?"+q.Encode(), &versions); err != nil {
-		return false, fmt.Errorf("ask Modrinth for a mod's versions: %w", err)
-	}
-	return len(versions) > 0, nil
-}
-
-// checkMods refuses a Minecraft version that some of the server's mods do not have yet: it would not start.
+// checkMods refuses a version that some of the server's mods do not have yet: it would not start.
 func (m *Manager) checkMods(ctx context.Context, s store.Server, version string) error {
-	mods, err := m.store.Mods(ctx, s.ID)
+	list, err := m.store.Mods(ctx, s.ID)
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	_, mods, err := m.modder(ctx, s.ID)
 	if err != nil {
 		return err
 	}
 	var missing []string
-	for _, mod := range mods {
-		ok, err := m.catalog.modFits(ctx, mod.ProjectID, s.Software, version)
+	for _, mod := range list {
+		ok, err := mods.ModFits(ctx, mod.ProjectID, s.Software, version)
 		if err != nil {
 			return err
 		}
@@ -139,7 +92,7 @@ func (m *Manager) checkMods(ctx context.Context, s store.Server, version string)
 		}
 	}
 	if len(missing) > 0 {
-		return invalid("not ready for %s yet: %s", version, strings.Join(missing, ", "))
+		return Invalid("not ready for %s yet: %s", version, strings.Join(missing, ", "))
 	}
 	return nil
 }

@@ -27,8 +27,6 @@ type InvalidError struct{ msg string }
 
 func (e *InvalidError) Error() string { return e.msg }
 
-func invalid(format string, args ...any) error { return &InvalidError{fmt.Sprintf(format, args...)} }
-
 // Docker is what the manager needs from Docker (internal/docker). Tests use a fake one.
 type Docker interface {
 	EnsureImage(ctx context.Context, ref string) error
@@ -82,6 +80,13 @@ type Config struct {
 	MaxMemoryMB int
 	// Network is the Docker network the servers are on, apart from everything else.
 	Network string
+	// Domain is under which each server gets an address of its own, or "" for none. JoinPort is the port players have
+	// to write, or 0 when it is the game's usual one; with JoinSRV, a DNS record already tells it to the games that
+	// can use one. RoutesFile is where the router reads which address is whose.
+	Domain     string
+	JoinPort   int
+	JoinSRV    bool
+	RoutesFile string
 	// BackupDir is where the backups are written.
 	BackupDir string
 	// BackupEvery is how often a running server gets one by itself (0: never), and BackupKeep how many of those stay.
@@ -95,10 +100,12 @@ const stopWait = 90 * time.Second
 // Manager runs the servers. What takes long (downloading an image, stopping) happens in the background: the request
 // that asked for it returns at once and State tells how it goes.
 type Manager struct {
-	store   Store
-	docker  Docker
-	catalog *Catalog
-	cfg     Config
+	store  Store
+	docker Docker
+	games  []Game
+	kinds  map[string]kind // by software
+	cfg    Config
+	routes sync.Mutex // held while the routes are written
 
 	ctx     context.Context // ends when Respawn stops
 	cancel  context.CancelFunc
@@ -112,11 +119,11 @@ type Manager struct {
 	online map[string]online // server id → who was playing a moment ago
 }
 
-func NewManager(st Store, d Docker, catalog *Catalog, cfg Config) *Manager {
+func NewManager(st Store, d Docker, games []Game, cfg Config) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	watch, unwatch := context.WithCancel(context.Background())
 	return &Manager{
-		store: st, docker: d, catalog: catalog, cfg: cfg, ctx: ctx, cancel: cancel, watch: watch, unwatch: unwatch,
+		store: st, docker: d, games: games, kinds: kindsOf(games), cfg: cfg, ctx: ctx, cancel: cancel, watch: watch, unwatch: unwatch,
 		doing: map[string]string{}, failed: map[string]string{}, online: map[string]online{},
 	}
 }
@@ -179,11 +186,21 @@ type Status struct {
 	Problem string `json:"problem"`
 	// Online is who is playing, or null when that is not known.
 	Online *Online `json:"online"`
+	// Join is what players type to get in, or "" when Respawn does not know.
+	Join string `json:"join"`
+	// LimitMB is the most memory its container can use, a little over what the game gets.
+	LimitMB int `json:"limitMb"`
 }
 
 // status asks Docker, which is the only one that knows: a server can also stop by itself or with the machine.
 func (m *Manager) status(ctx context.Context, s store.Server) Status {
 	out := Status{Server: s, State: "stopped"}
+	k, err := m.kind(s.Software)
+	if err != nil {
+		out.State, out.Problem = "unknown", "This version of Respawn does not have its game"
+		return out
+	}
+	out.Join, out.LimitMB = m.join(k, s), s.MemoryMB+k.edition.Container(s, nil, nil).ExtraMB
 	c, err := m.docker.Inspect(ctx, s.Container)
 	switch {
 	case errors.Is(err, docker.ErrNoContainer):
@@ -204,7 +221,7 @@ func (m *Manager) status(ctx context.Context, s store.Server) Status {
 	}
 
 	if out.State == "running" {
-		out.Online = m.whoIsOnline(ctx, s.ID)
+		out.Online = m.whoIsOnline(ctx, k, s.ID)
 	}
 
 	m.mu.Lock()
@@ -240,7 +257,25 @@ func (m *Manager) Get(ctx context.Context, id string) (Status, error) {
 }
 
 func (m *Manager) Versions(ctx context.Context, software string) ([]string, error) {
-	return m.catalog.Versions(ctx, software)
+	k, err := m.kind(software)
+	if err != nil {
+		return nil, err
+	}
+	return k.edition.Versions(ctx, software)
+}
+
+var notInNames = regexp.MustCompile(`[^a-z0-9]+`)
+
+// slug is a name as it goes in addresses and containers: "My world!" is my-world. It can be empty.
+func slug(name string) string {
+	return strings.Trim(notInNames.ReplaceAllString(strings.ToLower(name), "-"), "-")
+}
+
+// containerName is what the server's container is called in Docker's lists: respawn-minecraft-survival-7b5a. The start
+// of the id keeps apart two servers whose names read the same there, even of two Respawns on one Docker.
+func containerName(game string, s store.Server) string {
+	parts := []string{"respawn", game, slug(s.Name), s.ID[:4]}
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "-")
 }
 
 var nameRule = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$`)
@@ -248,22 +283,22 @@ var nameRule = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$`)
 func (m *Manager) check(name string, memoryMB, maxPlayers int) error {
 	switch {
 	case !nameRule.MatchString(name):
-		return invalid("the name can have up to 40 letters, numbers, spaces, dots and dashes")
+		return Invalid("the name can have up to 40 letters, numbers, spaces, dots and dashes")
 	case memoryMB < 1024 || memoryMB > m.cfg.MaxMemoryMB:
-		return invalid("memory goes from 1024 to %d MB", m.cfg.MaxMemoryMB)
+		return Invalid("memory goes from 1024 to %d MB", m.cfg.MaxMemoryMB)
 	case maxPlayers < 1 || maxPlayers > 1000:
-		return invalid("players go from 1 to 1000")
+		return Invalid("players go from 1 to 1000")
 	}
 	return nil
 }
 
 func (m *Manager) checkVersion(ctx context.Context, software, version string) error {
-	versions, err := m.catalog.Versions(ctx, software)
+	versions, err := m.Versions(ctx, software)
 	if err != nil {
 		return err
 	}
 	if !slices.Contains(versions, version) {
-		return invalid("%s has no version %s", software, version)
+		return Invalid("%s has no version %s", software, version)
 	}
 	return nil
 }
@@ -277,16 +312,31 @@ func (m *Manager) Create(ctx context.Context, in store.NewServer) (Status, error
 	if err := m.checkVersion(ctx, in.Software, in.Version); err != nil {
 		return Status{}, err
 	}
+	k, err := m.kind(in.Software)
+	if err != nil {
+		return Status{}, err
+	}
+	if in.Options, err = checkOptions(k.edition.Traits().Options, in.Options); err != nil {
+		return Status{}, err
+	}
+	if err := m.checkLabel(ctx, k, store.Server{Name: in.Name}); err != nil {
+		return Status{}, err
+	}
 	s, err := m.store.CreateServer(ctx, in, m.cfg.FirstPort, m.cfg.LastPort)
 	if err != nil {
 		return Status{}, err
 	}
+	m.publishRoutes(ctx)
 	return m.status(ctx, s), nil
 }
 
 // Update changes the settings. They take effect the next time the server starts.
 func (m *Manager) Update(ctx context.Context, id string, p store.ServerPatch) (Status, error) {
 	s, err := m.store.Server(ctx, id)
+	if err != nil {
+		return Status{}, err
+	}
+	k, err := m.kind(s.Software)
 	if err != nil {
 		return Status{}, err
 	}
@@ -304,15 +354,20 @@ func (m *Manager) Update(ctx context.Context, id string, p store.ServerPatch) (S
 	if err := m.check(name, memory, players); err != nil {
 		return Status{}, err
 	}
+	if name != s.Name {
+		if err := m.checkLabel(ctx, k, store.Server{ID: s.ID, Name: name}); err != nil {
+			return Status{}, err
+		}
+	}
 	if p.Address != nil {
 		*p.Address = strings.TrimSpace(*p.Address)
 		if len(*p.Address) > 253 || strings.ContainsAny(*p.Address, " \t\n/") {
-			return Status{}, invalid("the address is a name or an IP, with its port if it has one")
+			return Status{}, Invalid("the address is a name or an IP, with its port if it has one")
 		}
 	}
 	if p.Version != nil && *p.Version != s.Version {
-		if compareVersions(*p.Version, s.Version) < 0 {
-			return Status{}, invalid("going back from %s to %s would break the world: restore a backup instead", s.Version, *p.Version)
+		if k.edition.Older(*p.Version, s.Version) {
+			return Status{}, Invalid("going back from %s to %s would break the world: restore a backup instead", s.Version, *p.Version)
 		}
 		if err := m.checkVersion(ctx, s.Software, *p.Version); err != nil {
 			return Status{}, err
@@ -324,6 +379,7 @@ func (m *Manager) Update(ctx context.Context, id string, p store.ServerPatch) (S
 	if s, err = m.store.UpdateServer(ctx, id, p); err != nil {
 		return Status{}, err
 	}
+	m.publishRoutes(ctx)
 	return m.status(ctx, s), nil
 }
 
@@ -351,6 +407,10 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 
 // spec describes the server's container with everything the database says about it.
 func (m *Manager) spec(ctx context.Context, s store.Server) (docker.Spec, error) {
+	k, err := m.kind(s.Software)
+	if err != nil {
+		return docker.Spec{}, err
+	}
 	players, err := m.store.Players(ctx, s.ID)
 	if err != nil {
 		return docker.Spec{}, err
@@ -359,12 +419,16 @@ func (m *Manager) spec(ctx context.Context, s store.Server) (docker.Spec, error)
 	if err != nil {
 		return docker.Spec{}, err
 	}
-	return minecraftSpec(s, players, mods, m.cfg), nil
+	return m.containerSpec(k, s, players, mods), nil
 }
 
 // run is the body of Start, for tasks that already hold the server.
 func (m *Manager) run(ctx context.Context, s store.Server) error {
-	if name := containerName(s); name != s.Container {
+	k, err := m.kind(s.Software)
+	if err != nil {
+		return err
+	}
+	if name := containerName(k.game.ID, s); name != s.Container {
 		// The server was renamed. The old container goes first: once its name is forgotten nobody would remove it
 		if err := m.docker.Remove(ctx, s.Container); err != nil {
 			return fmt.Errorf("remove the old container: %w", err)
@@ -432,6 +496,10 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 		if err := os.RemoveAll(m.backupDir(id)); err != nil {
 			return err
 		}
-		return m.store.DeleteServer(ctx, id)
+		if err := m.store.DeleteServer(ctx, id); err != nil {
+			return err
+		}
+		m.publishRoutes(ctx)
+		return nil
 	})
 }

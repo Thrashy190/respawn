@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +39,14 @@ type Config struct {
 	// MaxMemoryMB is the most memory one of them may ask for.
 	MaxMemoryMB int
 
+	// Domain is under which every server gets an address of its own, such as play.example.com; empty for none.
+	Domain string
+	// JoinPort is the port players have to write after it, or 0 when it is Minecraft's usual one.
+	JoinPort int
+	// JoinSRV says that a DNS record (SRV) tells the games that port.
+	JoinSRV bool
+	Router
+
 	// DataDir is where the backups are kept.
 	DataDir string
 	// BackupEvery is how often a running server is backed up by itself; 0 is never.
@@ -44,6 +54,24 @@ type Config struct {
 	// BackupKeep is how many of those are kept for each server.
 	BackupKeep int
 }
+
+// Router is what "respawn router" needs, which runs apart from the panel and without its database.
+type Router struct {
+	// RouterAddr is where it listens.
+	RouterAddr string
+	// RoutesFile is where the panel writes which address is whose, and the router reads it.
+	RoutesFile string
+}
+
+// LoadRouter reads only the router's settings.
+func LoadRouter() Router {
+	return Router{
+		RouterAddr: env("RESPAWN_ROUTER_ADDR", "127.0.0.1:25500"),
+		RoutesFile: env("RESPAWN_ROUTES_FILE", filepath.Join(env("RESPAWN_DATA_DIR", "data"), "routes.json")),
+	}
+}
+
+var domainRule = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]{2,}$`)
 
 // OIDC is the OpenID Connect provider people sign in with when Auth is "oidc".
 type OIDC struct {
@@ -118,6 +146,20 @@ func Load() (Config, error) {
 	}
 	if cfg.MaxMemoryMB, err = strconv.Atoi(env("RESPAWN_MAX_MEMORY_MB", "8192")); err != nil || cfg.MaxMemoryMB < 1024 {
 		errs = append(errs, errors.New("RESPAWN_MAX_MEMORY_MB must be a number of megabytes, 1024 or more"))
+	}
+	cfg.Router = LoadRouter()
+	cfg.Domain = strings.ToLower(env("RESPAWN_DOMAIN", ""))
+	if cfg.Domain != "" && !domainRule.MatchString(cfg.Domain) {
+		errs = append(errs, fmt.Errorf("RESPAWN_DOMAIN must be like play.example.com: got %q", cfg.Domain))
+	}
+	if cfg.JoinPort, err = strconv.Atoi(env("RESPAWN_JOIN_PORT", "25565")); err != nil || cfg.JoinPort < 1 || cfg.JoinPort > 65535 {
+		errs = append(errs, errors.New("RESPAWN_JOIN_PORT must be a port, from 1 to 65535"))
+	}
+	if cfg.JoinPort == 25565 {
+		cfg.JoinPort = 0
+	}
+	if cfg.JoinSRV, err = strconv.ParseBool(env("RESPAWN_JOIN_SRV", "false")); err != nil {
+		errs = append(errs, errors.New("RESPAWN_JOIN_SRV must be true or false"))
 	}
 	cfg.DataDir = env("RESPAWN_DATA_DIR", "data")
 	hours, err := strconv.Atoi(env("RESPAWN_BACKUP_HOURS", "24"))

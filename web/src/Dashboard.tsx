@@ -1,11 +1,12 @@
 import { Archive, HardDrive, MemoryStick, Play, Plus, Server as ServerIcon, Square, Users } from "lucide-react";
-import type { ReactNode } from "react";
-import { api, type Dashboard as Data, type Server, type Usage, useAction, useApi } from "./api";
-import { ago, gigabytes, isBusy, isUp, size, software } from "./format";
+import { Fragment, type ReactNode, useContext } from "react";
+import { api, type Dashboard as Data, Games, type Server, type Usage, useAction, useApi, useKind } from "./api";
+import { ago, byGame, gigabytes, isBusy, isUp, size } from "./format";
 import { Bar, Copy, Problem, State } from "./ui";
 
 export function Dashboard(props: { servers?: Server[]; error: string; reload: () => Promise<void>; onNew: () => void }) {
   const { data } = useApi<Data>("/dashboard", 5000);
+  const games = useContext(Games);
   const { servers } = props;
   if (!servers) return <Problem>{props.error}</Problem>;
 
@@ -49,12 +50,16 @@ export function Dashboard(props: { servers?: Server[]; error: string; reload: ()
         />
       </dl>
 
-      <h2>Servers</h2>
-      <ul className="cards">
-        {servers.map((s) => (
-          <Card key={s.id} server={s} usage={data?.usage[s.id]} reload={props.reload} />
-        ))}
-      </ul>
+      {byGame(games, servers).map((group) => (
+        <Fragment key={group.id}>
+          <h2>{group.name}</h2>
+          <ul className="cards">
+            {group.servers.map((s) => (
+              <Card key={s.id} server={s} usage={data?.usage[s.id]} reload={props.reload} />
+            ))}
+          </ul>
+        </Fragment>
+      ))}
 
       <div className="columns">
         <section>
@@ -110,6 +115,7 @@ function Tile(props: { icon: ReactNode; label: string; value: ReactNode; of?: st
 
 function Card({ server: s, usage, reload }: { server: Server; usage?: Usage; reload: () => Promise<void> }) {
   const { busy, error, run } = useAction();
+  const kind = useKind(s.software);
   const up = isUp(s.state);
   const toggle = () =>
     run(async () => {
@@ -122,12 +128,12 @@ function Card({ server: s, usage, reload }: { server: Server; usage?: Usage; rel
         <div>
           <a href={`#/servers/${s.id}`}>{s.name}</a>
           <p className="muted">
-            {software[s.software]} {s.version}
+            {kind?.software.name ?? s.software} {s.version}
           </p>
         </div>
         <State state={s.state} />
       </div>
-      {s.address ? <Copy text={s.address} /> : <p className="muted">Port {s.port}, with no public address yet</p>}
+      {s.join ? <Copy text={s.join} /> : <p className="muted">Port {s.port}, with no public address yet</p>}
       <Problem>{error || s.problem}</Problem>
       <div className="foot">
         <span className="muted">

@@ -120,6 +120,14 @@ form.settings { max-width: 36rem; }
 .bar > span { display: block; height: 100%; border-radius: 3px; background: var(--good); transition: width 0.4s; }
 .bar > .full { background: var(--bad); }
 
+/* A few choices side by side: radio buttons that look like one control */
+.choices { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.3rem; margin: 0; padding: 0.3rem; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.choices label { display: grid; place-items: center; min-height: 2.4rem; border-radius: 9px; color: var(--muted); font-weight: 600; cursor: pointer; }
+.choices label:hover { color: var(--fg); }
+.choices label:has(:checked) { background: var(--accent); color: var(--accent-fg); }
+.choices label:has(:focus-visible) { outline: 2px solid var(--link); outline-offset: 2px; }
+.choices input { position: absolute; opacity: 0; width: 1px; min-height: 0; height: 1px; padding: 0; }
+
 /* Dashboard */
 .tiles { display: grid; grid-template-columns: 0.8fr 0.8fr 1.2fr 1.2fr; margin-top: 1.5rem; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
 .tiles > div { padding: 1.1rem 1.25rem 1.25rem; }

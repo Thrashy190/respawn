@@ -8,6 +8,8 @@ import (
 	"github.com/Thrashy190/respawn/internal/store"
 )
 
+func (h *handlers) listGames(c *gin.Context) { c.JSON(http.StatusOK, h.games.Games()) }
+
 func (h *handlers) versions(c *gin.Context) {
 	versions, err := h.games.Versions(c.Request.Context(), c.Query("software"))
 	if err != nil {
@@ -37,22 +39,28 @@ func (h *handlers) listServers(c *gin.Context) {
 
 func (h *handlers) createServer(c *gin.Context) {
 	var req struct {
-		Name       string `json:"name"`
-		Software   string `json:"software"`
-		Version    string `json:"version"`
-		MemoryMB   int    `json:"memoryMb"`
-		MaxPlayers int    `json:"maxPlayers"`
-		EULA       bool   `json:"eula"`
+		Name       string            `json:"name"`
+		Software   string            `json:"software"`
+		Version    string            `json:"version"`
+		MemoryMB   int               `json:"memoryMb"`
+		MaxPlayers int               `json:"maxPlayers"`
+		Options    map[string]string `json:"options"`
+		Accepted   bool              `json:"accepted"` // the game's terms
 	}
 	if !bind(c, &req) {
 		return
 	}
-	if !req.EULA {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "accept Minecraft's EULA first"})
+	terms, err := h.games.Terms(req.Software)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if !req.Accepted {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "accept " + terms.Name + " first"})
 		return
 	}
 	s, err := h.games.Create(c.Request.Context(), store.NewServer{
-		Name: req.Name, Software: req.Software, Version: req.Version, MemoryMB: req.MemoryMB, MaxPlayers: req.MaxPlayers,
+		Name: req.Name, Software: req.Software, Version: req.Version, MemoryMB: req.MemoryMB, MaxPlayers: req.MaxPlayers, Options: req.Options,
 	})
 	if err != nil {
 		fail(c, err)

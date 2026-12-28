@@ -51,7 +51,7 @@ func start(t *testing.T) (*Auth, client) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(NewRouter(st, a, games.NewManager(st, nil, games.NewCatalog(), games.Config{}), fstest.MapFS{"index.html": {Data: []byte("the app")}}))
+	srv := httptest.NewServer(NewRouter(st, a, games.NewManager(st, nil, nil, games.Config{}), fstest.MapFS{"index.html": {Data: []byte("the app")}}))
 	t.Cleanup(srv.Close)
 	return a, newBrowser(t, srv.URL)
 }

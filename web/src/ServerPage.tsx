@@ -1,8 +1,8 @@
 import { Archive, Blocks, Play, Settings as SettingsIcon, Square, Terminal, Users } from "lucide-react";
-import { api, type Dashboard, type Server, useAction, useApi } from "./api";
+import { api, type Dashboard, type Server, useAction, useApi, useKind } from "./api";
 import { Backups } from "./Backups";
 import { Console } from "./Console";
-import { describeState, gigabytes, isBusy, isUp, software } from "./format";
+import { capital, describeState, gigabytes, isBusy, isUp } from "./format";
 import { Mods } from "./Mods";
 import { Players } from "./Players";
 import { Settings } from "./Settings";
@@ -20,6 +20,7 @@ export function ServerPage({ id, tab }: { id: string; tab: string }) {
   const { data: s, error, reload } = useApi<Server>(`/servers/${id}`, 2500);
   const usage = useApi<Dashboard>("/dashboard", 5000).data?.usage[id];
   const action = useAction();
+  const kind = useKind(s?.software ?? "");
 
   if (!s)
     return error ? (
@@ -42,8 +43,7 @@ export function ServerPage({ id, tab }: { id: string; tab: string }) {
       await api("POST", `/servers/${id}/${up ? "stop" : "start"}`);
       await reload();
     });
-  // The container has 1 GB over the game's memory, for Java itself
-  const memoryMb = s.memoryMb + 1024;
+  const mods = kind?.software.mods;
 
   return (
     <>
@@ -53,15 +53,15 @@ export function ServerPage({ id, tab }: { id: string; tab: string }) {
             <State state={s.state} />
             <h1>{s.name}</h1>
             <p className="muted">
-              {software[s.software]} {s.version}
+              {kind?.game.name} · {kind?.software.name ?? s.software} {s.version}
             </p>
           </div>
           <button className={up ? "big" : "primary big"} onClick={toggle} disabled={action.busy || isBusy(s.state)}>
             {up ? <Square size={18} aria-hidden /> : <Play size={18} aria-hidden />} {up ? "Stop" : "Start"}
           </button>
         </div>
-        {s.address ? (
-          <Copy text={s.address} />
+        {s.join ? (
+          <Copy text={s.join} />
         ) : (
           <p className="muted">
             Port {s.port} of this machine. <a href={`#/servers/${id}/settings`}>Add the address players use</a>
@@ -80,8 +80,8 @@ export function ServerPage({ id, tab }: { id: string; tab: string }) {
             <div>
               <dt>Memory</dt>
               <dd>
-                <b>{usage ? gigabytes(usage.memory / 2 ** 20) : "–"}</b> <span className="muted">of {gigabytes(memoryMb)}</span>
-                <Bar value={(usage?.memory ?? 0) / 2 ** 20} of={memoryMb} />
+                <b>{usage ? gigabytes(usage.memory / 2 ** 20) : "–"}</b> <span className="muted">of {gigabytes(s.limitMb)}</span>
+                <Bar value={(usage?.memory ?? 0) / 2 ** 20} of={s.limitMb} />
               </dd>
             </div>
             <div>
@@ -96,10 +96,10 @@ export function ServerPage({ id, tab }: { id: string; tab: string }) {
       </div>
       <nav className="tabs" aria-label={s.name}>
         {Object.entries(tabs)
-          .filter(([key]) => key !== "mods" || s.software !== "vanilla")
+          .filter(([key]) => key !== "mods" || mods)
           .map(([key, { label, Icon }]) => (
             <a key={key} href={`#/servers/${id}/${key}`} aria-current={tab === key ? "page" : undefined}>
-              <Icon size={17} aria-hidden /> {key === "mods" && s.software === "paper" ? "Plugins" : label}
+              <Icon size={17} aria-hidden /> {key === "mods" && mods ? capital(mods) : label}
             </a>
           ))}
       </nav>

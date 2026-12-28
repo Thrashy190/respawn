@@ -13,17 +13,19 @@ var ErrNoPorts = errors.New("every port in RESPAWN_PORTS is taken")
 
 // Server is a game server Respawn manages.
 type Server struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	Software   string    `json:"software"`
-	Version    string    `json:"version"`
-	MemoryMB   int       `json:"memoryMb"`
-	MaxPlayers int       `json:"maxPlayers"`
-	Port       int       `json:"port"`
-	Address    string    `json:"address"`
-	Volume     string    `json:"-"`
-	Container  string    `json:"-"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Software   string `json:"software"`
+	Version    string `json:"version"`
+	MemoryMB   int    `json:"memoryMb"`
+	MaxPlayers int    `json:"maxPlayers"`
+	Port       int    `json:"port"`
+	Address    string `json:"address"`
+	Volume     string `json:"-"`
+	Container  string `json:"-"`
+	// Options are what the game let one choose when the server was made, such as the seed.
+	Options   map[string]string `json:"options"`
+	CreatedAt time.Time         `json:"createdAt"`
 }
 
 // NewServer is what it takes to create a Server.
@@ -33,6 +35,7 @@ type NewServer struct {
 	Version    string
 	MemoryMB   int
 	MaxPlayers int
+	Options    map[string]string
 }
 
 // ServerPatch changes the fields that are not nil.
@@ -45,7 +48,7 @@ type ServerPatch struct {
 }
 
 // In the order of Server's fields: RowToStructByPos matches them by position.
-const serverColumns = `id::text, name, software, version, memory_mb, max_players, port, address, volume, container, created_at`
+const serverColumns = `id::text, name, software, version, memory_mb, max_players, port, address, volume, container, options, created_at`
 
 func (s *Store) oneServer(ctx context.Context, sql string, args ...any) (Server, error) {
 	rows, err := s.pool.Query(ctx, sql, args...)
@@ -69,9 +72,9 @@ func (s *Store) CreateServer(ctx context.Context, in NewServer, firstPort, lastP
 	}
 	// Two people creating at once may pick the same port: the UNIQUE constraint refuses the second
 	return s.oneServer(ctx, `WITH new AS (SELECT gen_random_uuid() AS id)
-		INSERT INTO servers (id, name, software, version, memory_mb, max_players, port, volume, container)
-		SELECT id, $1, $2, $3, $4, $5, $6, 'respawn-' || id, 'respawn-' || id FROM new
-		RETURNING `+serverColumns, in.Name, in.Software, in.Version, in.MemoryMB, in.MaxPlayers, *port)
+		INSERT INTO servers (id, name, software, version, memory_mb, max_players, port, volume, container, options)
+		SELECT id, $1, $2, $3, $4, $5, $6, 'respawn-' || id, 'respawn-' || id, coalesce($7::jsonb, '{}') FROM new
+		RETURNING `+serverColumns, in.Name, in.Software, in.Version, in.MemoryMB, in.MaxPlayers, *port, in.Options)
 }
 
 // Servers lists every server by name.

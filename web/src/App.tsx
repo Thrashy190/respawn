@@ -1,8 +1,8 @@
 import { LayoutDashboard, LogOut, Plus } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api, type Server, type Session, SIGNED_OUT, type User, useApi } from "./api";
+import { Fragment, useEffect, useState } from "react";
+import { api, type Game, Games, type Server, type Session, SIGNED_OUT, type User, useApi } from "./api";
 import { Dashboard } from "./Dashboard";
-import { describeState } from "./format";
+import { byGame, describeState } from "./format";
 import { NewServer } from "./NewServer";
 import { ServerPage } from "./ServerPage";
 import { SignIn } from "./SignIn";
@@ -35,6 +35,7 @@ export function App() {
 
 function Panel({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const servers = useApi<Server[]>("/servers", 4000);
+  const games = useApi<Game[]>("/games");
   const [creating, setCreating] = useState(false);
   const [, id, tab] = useRoute();
 
@@ -44,52 +45,59 @@ function Panel({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     else onSignOut();
   };
 
+  if (!games.data) return <main className="narrow">{games.error && <Problem>{games.error}</Problem>}</main>;
   return (
-    <div className="shell">
-      <aside>
-        <a href="#/" className="brand">
-          <img src="/icon.svg" alt="" width="32" height="32" /> Respawn
-        </a>
-        <nav aria-label="Main">
-          <a href="#/" aria-current={id ? undefined : "page"}>
-            <LayoutDashboard size={18} aria-hidden /> <span>Dashboard</span>
+    <Games value={games.data}>
+      <div className="shell">
+        <aside>
+          <a href="#/" className="brand">
+            <img src="/icon.svg" alt="" width="32" height="32" /> Respawn
           </a>
-          {!!servers.data?.length && <h2>Servers</h2>}
-          {servers.data?.map((s) => {
-            const { label, tone } = describeState(s.state);
-            return (
-              <a key={s.id} href={`#/servers/${s.id}`} aria-current={id === s.id ? "page" : undefined}>
-                <i className={`dot ${tone}`} role="img" aria-label={label} /> <span>{s.name}</span>
-              </a>
-            );
-          })}
-        </nav>
-        <button className="new" onClick={() => setCreating(true)}>
-          <Plus size={18} aria-hidden /> New server
-        </button>
-        <div className="who">
-          <i aria-hidden>{user.username[0]?.toUpperCase()}</i>
-          <span>{user.username}</span>
-          <button className="quiet" onClick={signOut} aria-label="Sign out" title="Sign out">
-            <LogOut size={18} aria-hidden />
+          <nav aria-label="Main">
+            <a href="#/" aria-current={id ? undefined : "page"}>
+              <LayoutDashboard size={18} aria-hidden /> <span>Dashboard</span>
+            </a>
+            {byGame(games.data, servers.data ?? []).map((group) => (
+              <Fragment key={group.id}>
+                <h2>{group.name}</h2>
+                {group.servers.map((s) => {
+                  const { label, tone } = describeState(s.state);
+                  return (
+                    <a key={s.id} href={`#/servers/${s.id}`} aria-current={id === s.id ? "page" : undefined}>
+                      <i className={`dot ${tone}`} role="img" aria-label={label} /> <span>{s.name}</span>
+                    </a>
+                  );
+                })}
+              </Fragment>
+            ))}
+          </nav>
+          <button className="new" onClick={() => setCreating(true)}>
+            <Plus size={18} aria-hidden /> New server
           </button>
-        </div>
-      </aside>
-      <main>
-        {id ? (
-          <ServerPage key={id} id={id} tab={tab || "console"} />
-        ) : (
-          <Dashboard servers={servers.data} error={servers.error} reload={servers.reload} onNew={() => setCreating(true)} />
+          <div className="who">
+            <i aria-hidden>{user.username[0]?.toUpperCase()}</i>
+            <span>{user.username}</span>
+            <button className="quiet" onClick={signOut} aria-label="Sign out" title="Sign out">
+              <LogOut size={18} aria-hidden />
+            </button>
+          </div>
+        </aside>
+        <main>
+          {id ? (
+            <ServerPage key={id} id={id} tab={tab || "console"} />
+          ) : (
+            <Dashboard servers={servers.data} error={servers.error} reload={servers.reload} onNew={() => setCreating(true)} />
+          )}
+        </main>
+        {creating && (
+          <NewServer
+            onClose={() => {
+              setCreating(false);
+              void servers.reload();
+            }}
+          />
         )}
-      </main>
-      {creating && (
-        <NewServer
-          onClose={() => {
-            setCreating(false);
-            void servers.reload();
-          }}
-        />
-      )}
-    </div>
+      </div>
+    </Games>
   );
 }

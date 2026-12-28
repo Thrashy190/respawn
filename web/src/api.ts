@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 export type User = { id: string; username: string; sso: boolean };
 export type Session = { user: User | null; setup: boolean; sso?: string };
@@ -11,10 +11,27 @@ export type Server = {
   maxPlayers: number;
   port: number;
   address: string;
+  /** What players type, or "" when Respawn does not know. */
+  join: string;
+  limitMb: number;
+  options: Record<string, string>;
   state: string;
   problem: string;
   online: { count: number; names: string[] } | null;
 };
+/** A program that runs a game. `mods` is what it calls its add-ons, or "" when it takes none. */
+export type Software = { id: string; name: string; about: string; mods: string };
+export type Edition = {
+  id: string;
+  name: string;
+  about: string;
+  software: Software[];
+  options: { id: string; name: string; hint: string; maxLength: number }[] | null;
+  account: string;
+  operators: boolean;
+  byName: boolean;
+};
+export type Game = { id: string; name: string; terms: { name: string; url: string }; editions: Edition[] };
 export type Player = { uuid: string; name: string; op: boolean };
 export type Mod = { projectId: string; slug: string; title: string; onClient: boolean };
 export type FoundMod = Mod & { description: string; icon: string; downloads: number };
@@ -47,6 +64,17 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   if (res.status === 401 && path !== "/login") window.dispatchEvent(new Event(SIGNED_OUT));
   throw new Error(data.error ?? `Something went wrong (${res.status})`);
 }
+
+/** The games this Respawn has. Everything about them comes from the server: the web app knows none by name. */
+export const Games = createContext<Game[]>([]);
+
+/** What a server runs. A game that this Respawn no longer has gives undefined. */
+export function findKind(games: Game[], software: string) {
+  for (const game of games)
+    for (const edition of game.editions)
+      for (const s of edition.software) if (s.id === software) return { game, edition, software: s };
+}
+export const useKind = (software: string) => findKind(useContext(Games), software);
 
 /** Loads a path, again every `every` milliseconds when given, and whenever reload() is called. */
 export function useApi<T>(path: string, every = 0) {
