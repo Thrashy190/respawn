@@ -5,6 +5,7 @@ package docker
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -248,4 +249,41 @@ func ignoreNotFound(err error) error {
 		return nil
 	}
 	return err
+}
+
+// Usage is what a container takes from the machine.
+type Usage struct {
+	// CPU is the share of the whole machine's processor, 0 to 100.
+	CPU float64 `json:"cpu"`
+	// Memory is in bytes, without the files Linux keeps in memory only while there is room.
+	Memory int64 `json:"memory"`
+}
+
+// Usage measures a running container for a second. One that is off gives ErrNoContainer.
+func (c *Client) Usage(ctx context.Context, name string) (Usage, error) {
+	res, err := c.api.ContainerStats(ctx, name, client.ContainerStatsOptions{IncludePreviousSample: true})
+	if errdefs.IsNotFound(err) {
+		return Usage{}, ErrNoContainer
+	}
+	if err != nil {
+		return Usage{}, err
+	}
+	defer res.Body.Close()
+	var s container.StatsResponse
+	if err := json.NewDecoder(res.Body).Decode(&s); err != nil {
+		return Usage{}, err
+	}
+	return usage(s)
+}
+
+func usage(s container.StatsResponse) (Usage, error) {
+	if s.MemoryStats.Usage == 0 {
+		return Usage{}, ErrNoContainer
+	}
+	out := Usage{Memory: int64(s.MemoryStats.Usage - min(s.MemoryStats.Stats["inactive_file"], s.MemoryStats.Usage))}
+	now, before := s.CPUStats, s.PreCPUStats
+	if now.SystemUsage > before.SystemUsage && now.CPUUsage.TotalUsage > before.CPUUsage.TotalUsage {
+		out.CPU = 100 * float64(now.CPUUsage.TotalUsage-before.CPUUsage.TotalUsage) / float64(now.SystemUsage-before.SystemUsage)
+	}
+	return out, nil
 }

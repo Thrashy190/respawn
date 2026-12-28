@@ -54,3 +54,20 @@ func (s *Store) DeleteBackup(ctx context.Context, serverID, id string) error {
 func (s *Store) Restored(ctx context.Context, serverID, volume, version string) (Server, error) {
 	return s.oneServer(ctx, `UPDATE servers SET volume = $2, version = $3 WHERE id = $1 RETURNING `+serverColumns, serverID, volume, version)
 }
+
+// RecentBackup is a backup with the name of its server.
+type RecentBackup struct {
+	Backup
+	ServerName string `json:"serverName"`
+}
+
+// RecentBackups lists the latest backups of every server, newest first.
+func (s *Store) RecentBackups(ctx context.Context, limit int) ([]RecentBackup, error) {
+	rows, err := s.pool.Query(ctx, `SELECT b.id::text, b.server_id::text, b.version, b.size_bytes, b.automatic, b.created_at, s.name
+		FROM backups b JOIN servers s ON s.id = b.server_id ORDER BY b.created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, translate(err)
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[RecentBackup])
+	return list, translate(err)
+}

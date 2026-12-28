@@ -60,6 +60,7 @@ func NewRouter(st Store, a *Auth, g *games.Manager, web fs.FS) http.Handler {
 
 	api := open.Group("", a.requireUser)
 	api.GET("/versions", h.versions)
+	api.GET("/dashboard", h.dashboard)
 	api.GET("/servers", h.listServers)
 	api.POST("/servers", h.createServer)
 	one := api.Group("/servers/:id")

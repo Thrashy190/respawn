@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Thrashy190/respawn/internal/docker"
 	"github.com/Thrashy190/respawn/internal/store"
 	"github.com/Thrashy190/respawn/internal/store/storetest"
@@ -68,6 +70,14 @@ func (f *fakeDocker) set(name string, c docker.Container) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.containers[name] = c
+}
+func (f *fakeDocker) Usage(_ context.Context, name string) (docker.Usage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.containers[name].State != "running" {
+		return docker.Usage{}, docker.ErrNoContainer
+	}
+	return docker.Usage{CPU: 12.5, Memory: 1 << 30}, nil
 }
 func (f *fakeDocker) Start(_ context.Context, name string) error {
 	f.set(name, docker.Container{State: "running", Health: "healthy"})
@@ -481,5 +491,43 @@ func TestMods(t *testing.T) {
 	}
 	if err := m.AddMod(ctx, plain.ID, "P1"); !errors.As(err, &wrong) {
 		t.Errorf("a mod on vanilla gave %v", err)
+	}
+}
+
+func TestDashboard(t *testing.T) {
+	m, d := newTestManager(t)
+	ctx := context.Background()
+	on, err := m.Create(ctx, newServer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := newServer()
+	in.Name = "Off"
+	if _, err := m.Create(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	d.set(containerName(on.ID), docker.Container{State: "running", Health: "healthy"})
+	if err := m.store.CreateBackup(ctx, store.Backup{ID: uuid.NewString(), ServerID: on.ID, Version: "1", SizeBytes: 7}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Dashboard(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Usage) != 1 || got.Usage[on.ID].CPU != 12.5 {
+		t.Errorf("usage = %+v, want only the server that is on", got.Usage)
+	}
+	if len(got.Backups) != 1 || got.Backups[0].ServerName != on.Name || got.Backups[0].SizeBytes != 7 {
+		t.Errorf("backups = %+v", got.Backups)
+	}
+	if got.Host.DiskTotal <= 0 || got.Host.DiskUsed > got.Host.DiskTotal {
+		t.Errorf("host = %+v", got.Host)
+	}
+}
+
+func TestReadMeminfo(t *testing.T) {
+	total, used := readMeminfo(strings.NewReader("MemTotal:  1000 kB\nMemFree:  100 kB\nMemAvailable:  600 kB\n"))
+	if total != 1000*1024 || used != 400*1024 {
+		t.Errorf("total %d, used %d", total, used)
 	}
 }

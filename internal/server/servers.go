@@ -17,6 +17,15 @@ func (h *handlers) versions(c *gin.Context) {
 	c.JSON(http.StatusOK, versions)
 }
 
+func (h *handlers) dashboard(c *gin.Context) {
+	d, err := h.games.Dashboard(c.Request.Context())
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, d)
+}
+
 func (h *handlers) listServers(c *gin.Context) {
 	list, err := h.games.List(c.Request.Context())
 	if err != nil {

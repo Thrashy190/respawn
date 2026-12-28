@@ -40,6 +40,7 @@ type Docker interface {
 	Stop(ctx context.Context, name string, wait time.Duration) error
 	Remove(ctx context.Context, name string) error
 	Inspect(ctx context.Context, name string) (docker.Container, error)
+	Usage(ctx context.Context, name string) (docker.Usage, error)
 	Exec(ctx context.Context, name string, cmd ...string) (string, error)
 	Logs(ctx context.Context, name string, tail int, w io.Writer) error
 	Export(ctx context.Context, name, path string) (io.ReadCloser, error)
@@ -63,6 +64,7 @@ type Store interface {
 	DeleteMod(ctx context.Context, serverID, projectID string) error
 
 	Backups(ctx context.Context, serverID string) ([]store.Backup, error)
+	RecentBackups(ctx context.Context, limit int) ([]store.RecentBackup, error)
 	Backup(ctx context.Context, serverID, id string) (store.Backup, error)
 	CreateBackup(ctx context.Context, b store.Backup) error
 	DeleteBackup(ctx context.Context, serverID, id string) error
