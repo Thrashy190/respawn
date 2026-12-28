@@ -17,6 +17,7 @@ import (
 	"github.com/Thrashy190/respawn/internal/games"
 	"github.com/Thrashy190/respawn/internal/server"
 	"github.com/Thrashy190/respawn/internal/store"
+	"github.com/Thrashy190/respawn/web"
 )
 
 // version is set at build time with -ldflags "-X main.version=1.2.3".
@@ -105,7 +106,7 @@ func serve() error {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.NewRouter(st, auth, manager),
+		Handler:           server.NewRouter(st, auth, manager, web.Static()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	// Consoles stay open for as long as someone looks at them: end them, or stopping would wait for them

@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"time"
@@ -37,7 +38,7 @@ const maxBody = 1 << 20
 
 // NewRouter builds the handler that answers every request. Everything but the health check and signing in needs a
 // session.
-func NewRouter(st Store, a *Auth, g *games.Manager) http.Handler {
+func NewRouter(st Store, a *Auth, g *games.Manager, web fs.FS) http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	// Gin believes every X-Forwarded-For by default; only the proxies in the settings are believed here
@@ -83,7 +84,7 @@ func NewRouter(st Store, a *Auth, g *games.Manager) http.Handler {
 	one.POST("/backups/:backup/restore", h.restoreBackup)
 	one.DELETE("/backups/:backup", h.deleteBackup)
 
-	r.NoRoute(func(c *gin.Context) { c.JSON(http.StatusNotFound, gin.H{"error": "not found"}) })
+	r.NoRoute(serveWeb(web))
 
 	// Refuses changes that another website makes a signed-in browser send (CSRF)
 	return http.NewCrossOriginProtection().Handler(r)

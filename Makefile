@@ -1,3 +1,4 @@
+# Respawn's common tasks. `make help` lists them.
 VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo dev)
 
 # Settings for development; the - keeps make going when there is no .env.
@@ -9,23 +10,45 @@ DOCKER_HOST ?= $(shell docker context inspect -f '{{.Endpoints.docker.Host}}' 2>
 
 RESPAWN_TEST_DATABASE_URL ?= $(DATABASE_URL)
 
-.PHONY: build run db psql test check
+# npm from this machine or, without Node, from its Docker image
+NPM ?= $(shell command -v npm || echo docker run --rm -v "$(CURDIR)/web:/web" -w /web node:26-bookworm-slim npm)
+WEB_SOURCES := $(shell find web/src web/public -type f) web/index.html web/vite.config.ts web/tsconfig.json web/package-lock.json
+GO_DIRS := cmd internal web/embed.go
 
-build:
-	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o bin/respawn ./cmd/respawn
+.PHONY: help build web web-dev run db psql test webcheck check
 
-run: build db
+help: ## Show this help
+	@grep -E '^[a-z-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk -F':.*## ' '{printf "  make %-9s %s\n", $$1, $$2}'
+
+web/node_modules/.package-lock.json: web/package-lock.json
+	cd web && $(NPM) ci
+
+web/dist/index.html: web/node_modules/.package-lock.json $(WEB_SOURCES)
+	cd web && $(NPM) run build
+
+web: web/dist/index.html ## Build the web app into web/dist
+
+web-dev: web/node_modules/.package-lock.json ## Web app with hot reload on :5173 (needs Node, and make run in another terminal)
+	cd web && npm run dev
+
+build: web ## Build bin/respawn, with the web app inside
+	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/respawn ./cmd/respawn
+
+run: build db ## Start Respawn on http://127.0.0.1:8080
 	./bin/respawn serve
 
-db:
+db: ## Start only Postgres
 	docker compose up -d --wait db
 
-psql: db
+psql: db ## Open the database
 	docker compose exec db psql -U respawn
 
-test: db
+test: db ## Run the Go tests
 	go test ./...
 
-check: test
+webcheck: web/node_modules/.package-lock.json ## Check the web app's types and run its tests
+	cd web && $(NPM) run check
+
+check: test webcheck ## Everything CI checks: run it before a commit
 	go vet ./...
-	@test -z "$$(gofmt -l cmd internal)" || { echo "run: gofmt -w cmd internal"; exit 1; }
+	@test -z "$$(gofmt -l $(GO_DIRS))" || { echo "run: gofmt -w $(GO_DIRS)"; exit 1; }
