@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Thrashy190/respawn/internal/docker"
+	"github.com/Thrashy190/respawn/internal/events"
 	"github.com/Thrashy190/respawn/internal/store"
 )
 
@@ -92,6 +93,8 @@ type Config struct {
 	// BackupEvery is how often a running server gets one by itself (0: never), and BackupKeep how many of those stay.
 	BackupEvery time.Duration
 	BackupKeep  int
+	// Tell sends what happens to another system (news.go), or is nil.
+	Tell func(events.Event)
 }
 
 // stopWait is how long a server has to save its world before it is killed.
@@ -170,6 +173,7 @@ func (m *Manager) background(id, what string, fn func(ctx context.Context) error
 		err := fn(m.ctx)
 		if err != nil {
 			slog.Error("game server", "id", id, "doing", what, "err", err)
+			m.tellFailed(id, what, err)
 		}
 		m.end(id, err)
 	})
@@ -386,8 +390,8 @@ func (m *Manager) Update(ctx context.Context, id string, p store.ServerPatch) (S
 	return m.status(ctx, s), nil
 }
 
-// Start makes the server's container again, with its settings of now, and starts it.
-func (m *Manager) Start(ctx context.Context, id string) error {
+// Start makes the server's container again, with its settings of now, and starts it. by is who asked, for the news.
+func (m *Manager) Start(ctx context.Context, id, by string) error {
 	if _, err := m.store.Server(ctx, id); err != nil {
 		return err
 	}
@@ -404,7 +408,11 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		if c.State == "running" {
 			return nil
 		}
-		return m.run(ctx, s)
+		if err := m.run(ctx, s); err != nil {
+			return err
+		}
+		m.tellDone("started", s, by)
+		return nil
 	})
 }
 
@@ -466,8 +474,8 @@ func (m *Manager) run(ctx context.Context, s store.Server) error {
 	return nil
 }
 
-// Stop lets the server save its world and end.
-func (m *Manager) Stop(ctx context.Context, id string) error {
+// Stop lets the server save its world and end. by is who asked, for the news.
+func (m *Manager) Stop(ctx context.Context, id, by string) error {
 	if _, err := m.store.Server(ctx, id); err != nil {
 		return err
 	}
@@ -476,7 +484,11 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		return m.halt(ctx, s.Container)
+		if err := m.halt(ctx, s.Container); err != nil {
+			return err
+		}
+		m.tellDone("stopped", s, by)
+		return nil
 	})
 }
 

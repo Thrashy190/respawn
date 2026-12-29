@@ -47,7 +47,7 @@ func (m *Manager) stopIdle(ctx context.Context, now time.Time, empty map[string]
 		if now.Sub(since) < time.Duration(s.IdleMinutes)*time.Minute {
 			continue
 		}
-		if err := m.Stop(ctx, s.ID); err != nil {
+		if err := m.Stop(ctx, s.ID, "Respawn, with nobody playing"); err != nil {
 			slog.Info("idle server left on for now", "id", s.ID, "err", err) // a backup, most likely
 			continue
 		}
@@ -103,7 +103,7 @@ func (m *Manager) Wake(ctx context.Context, address, player string) (bool, error
 	case "preparing", "starting", "running":
 		return true, nil
 	case "stopped":
-		err := m.Start(ctx, s.ID)
+		err := m.Start(ctx, s.ID, player)
 		if errors.Is(err, ErrBusy) {
 			return false, nil
 		}

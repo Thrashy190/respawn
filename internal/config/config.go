@@ -53,6 +53,9 @@ type Config struct {
 	BackupEvery time.Duration
 	// BackupKeep is how many of those are kept for each server.
 	BackupKeep int
+
+	// EventsURL is where to send what happens to the servers, or empty; EventsToken lets Respawn do it.
+	EventsURL, EventsToken string
 }
 
 // Router is what "respawn router" needs, which runs apart from the panel and without its database.
@@ -172,6 +175,12 @@ func Load() (Config, error) {
 	cfg.BackupEvery = time.Duration(hours) * time.Hour
 	if cfg.BackupKeep, err = strconv.Atoi(env("RESPAWN_BACKUP_KEEP", "7")); err != nil || cfg.BackupKeep < 1 {
 		errs = append(errs, errors.New("RESPAWN_BACKUP_KEEP must be 1 or more"))
+	}
+	cfg.EventsURL, cfg.EventsToken = env("RESPAWN_EVENTS_URL", ""), env("RESPAWN_EVENTS_TOKEN", "")
+	if cfg.EventsURL != "" {
+		if u, err := url.Parse(cfg.EventsURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, errors.New("RESPAWN_EVENTS_URL must be a web address, like https://alerts.example.com/api/v1/events"))
+		}
 	}
 	switch cfg.Auth {
 	case "local":

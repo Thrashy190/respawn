@@ -10,6 +10,7 @@ internal/games     what a server is and what can be done to it, whatever the gam
   minecraft        Minecraft: Java and Bedrock, their versions, players and mods
   minecraft/router sends players to the server whose address they typed
 internal/docker    the few things Respawn asks of Docker
+internal/events    tells another system what happens, if one is set up
 internal/store     Postgres: queries and migrations
 internal/auth      passwords, tokens, the limit of failed sign-ins, OpenID Connect
 web                the web app (React, TypeScript, Vite), embedded by embed.go

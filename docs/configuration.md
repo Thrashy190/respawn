@@ -46,6 +46,40 @@ Settings are environment variables. With Docker Compose they go in `.env`, next 
 
 When each server turns off, and whether its players can turn it on, are in its own settings on the panel.
 
+## Events
+
+Respawn can tell another system what happens to the servers, so that you hear about it: one that notifies, such as [Lodestar](https://github.com/Thrashy190/lodestar), an n8n webhook, or a script of your own. Without an address it sends nothing.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `RESPAWN_EVENTS_URL` | none | Where to send them, with a `POST` |
+| `RESPAWN_EVENTS_TOKEN` | none | Sent as `Authorization: Bearer <token>`, if the other system wants one |
+
+```json
+{
+  "batch": "the same when a request is sent again",
+  "events": [
+    {
+      "type": "activity",
+      "name": "server.started",
+      "message": "Survival started: ana",
+      "actor": "ana",
+      "target": "Survival",
+      "at": "2026-01-31T12:00:00Z"
+    }
+  ]
+}
+```
+
+| `name` | `type` | When |
+|---|---|---|
+| `server.started`, `server.stopped` | `activity` | Someone turned it on or off. `actor` is an account, a player who wanted to join, or Respawn when nobody was playing |
+| `server.crashed` | `error` | It closed by itself. Docker starts it again; `fields.times` is how many times since the last look, half a minute before |
+| `server.unhealthy` | `error` | It is on but does not answer players |
+| `server.start_failed`, `server.stop_failed`, `server.backup_failed`, `server.restore_failed`, `server.delete_failed` | `error` | What was asked for did not work |
+
+Errors carry a `fingerprint`, the server's id, to tell apart the same error on two servers. Any `2xx` answer is fine. Respawn tries again for about a minute when there is no answer; after that those events are lost, and its log says so.
+
 ## Without Compose
 
 The binary reads the same variables, plus `DATABASE_URL` (required), `DOCKER_HOST`, `RESPAWN_ADDR` (default `127.0.0.1:8080`) and `RESPAWN_DATA_DIR` (default `data`), where backups go. `RESPAWN_ROUTES_FILE` (default `routes.json` there) is what the panel writes for `respawn router`, and `RESPAWN_PANEL_URL` (default `http://127.0.0.1:8080`) is where the router asks the panel to turn a server on. Compose sets both.

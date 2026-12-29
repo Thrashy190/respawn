@@ -280,6 +280,9 @@ func (m *Manager) unpack(ctx context.Context, s store.Server, f io.Reader) error
 func (m *Manager) Run(ctx context.Context) {
 	m.publishRoutes(ctx)
 	go m.watchIdle(ctx)
+	if m.cfg.Tell != nil {
+		go m.watchCrashes(ctx)
+	}
 	// A Respawn killed in the middle of a backup left the game without saving
 	if servers, err := m.store.Servers(ctx); err == nil {
 		for _, s := range servers {

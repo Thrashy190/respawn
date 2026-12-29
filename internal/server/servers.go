@@ -92,10 +92,10 @@ func (h *handlers) updateServer(c *gin.Context) {
 }
 
 func (h *handlers) startServer(c *gin.Context) {
-	accepted(c, h.games.Start(c.Request.Context(), c.Param("id")))
+	accepted(c, h.games.Start(c.Request.Context(), c.Param("id"), c.GetString("username")))
 }
 func (h *handlers) stopServer(c *gin.Context) {
-	accepted(c, h.games.Stop(c.Request.Context(), c.Param("id")))
+	accepted(c, h.games.Stop(c.Request.Context(), c.Param("id"), c.GetString("username")))
 }
 func (h *handlers) deleteServer(c *gin.Context) {
 	accepted(c, h.games.Delete(c.Request.Context(), c.Param("id")))

@@ -14,6 +14,7 @@ import (
 
 	"github.com/Thrashy190/respawn/internal/config"
 	"github.com/Thrashy190/respawn/internal/docker"
+	"github.com/Thrashy190/respawn/internal/events"
 	"github.com/Thrashy190/respawn/internal/games"
 	"github.com/Thrashy190/respawn/internal/games/minecraft"
 	"github.com/Thrashy190/respawn/internal/games/minecraft/router"
@@ -112,10 +113,16 @@ func serve() error {
 	if err := dock.Ping(ctx); err != nil {
 		return fmt.Errorf("can't reach Docker: check DOCKER_HOST: %w", err)
 	}
+	out := events.New(cfg.EventsURL, cfg.EventsToken)
+	defer out.Close() // after the manager, which may still have something to say
+	var tell func(events.Event)
+	if out != nil {
+		tell = out.Send
+	}
 	manager := games.NewManager(st, dock, []games.Game{minecraft.Game()}, games.Config{
 		Bind: cfg.GameBind, FirstPort: cfg.FirstPort, LastPort: cfg.LastPort, MaxMemoryMB: cfg.MaxMemoryMB, Network: "respawn-games",
 		Domain: cfg.Domain, JoinPort: cfg.JoinPort, JoinSRV: cfg.JoinSRV, RoutesFile: cfg.RoutesFile,
-		BackupDir: filepath.Join(cfg.DataDir, "backups"), BackupEvery: cfg.BackupEvery, BackupKeep: cfg.BackupKeep,
+		BackupDir: filepath.Join(cfg.DataDir, "backups"), BackupEvery: cfg.BackupEvery, BackupKeep: cfg.BackupKeep, Tell: tell,
 	})
 	defer manager.Close()
 	go manager.Run(ctx)

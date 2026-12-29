@@ -220,13 +220,13 @@ func TestLife(t *testing.T) {
 	}
 
 	d.hold = make(chan struct{})
-	if err := m.Start(ctx, s.ID); err != nil {
+	if err := m.Start(ctx, s.ID, "ana"); err != nil {
 		t.Fatal(err)
 	}
 	if s, _ = m.Get(ctx, s.ID); s.State != "preparing" {
 		t.Errorf("while downloading it is %s, want preparing", s.State)
 	}
-	if err := m.Stop(ctx, s.ID); !errors.Is(err, ErrBusy) {
+	if err := m.Stop(ctx, s.ID, "ana"); !errors.Is(err, ErrBusy) {
 		t.Errorf("stopping while it prepares gave %v, want ErrBusy", err)
 	}
 	close(d.hold)
@@ -257,7 +257,7 @@ func TestStopWaitsForTheStart(t *testing.T) {
 	s := startedServer(t, m)
 	s, _ = m.Get(ctx, s.ID)
 	d.set(s.Container, docker.Container{State: "running", Health: "starting"})
-	if err := m.Stop(ctx, s.ID); err != nil {
+	if err := m.Stop(ctx, s.ID, "ana"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -272,7 +272,7 @@ func TestStopWaitsForTheStart(t *testing.T) {
 	// One that keeps crashing never gets ready
 	d.set(s.Container, docker.Container{State: "running", Health: "starting", Restarts: 2})
 	began := time.Now()
-	if err := m.Stop(ctx, s.ID); err != nil {
+	if err := m.Stop(ctx, s.ID, "ana"); err != nil {
 		t.Fatal(err)
 	}
 	m.tasks.Wait()
@@ -289,7 +289,7 @@ func TestFailuresAreShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.createErr = errors.New("port is already allocated")
-	if err := m.Start(ctx, s.ID); err != nil {
+	if err := m.Start(ctx, s.ID, "ana"); err != nil {
 		t.Fatal(err)
 	}
 	m.tasks.Wait()
@@ -344,7 +344,7 @@ func startedServer(t *testing.T, m *Manager) Status {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Start(ctx, s.ID); err != nil {
+	if err := m.Start(ctx, s.ID, "ana"); err != nil {
 		t.Fatal(err)
 	}
 	m.tasks.Wait()
@@ -397,7 +397,7 @@ func TestChoicesReachTheContainer(t *testing.T) {
 	if err := m.AddPlayer(ctx, s.ID, "ada"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Start(ctx, s.ID); err != nil {
+	if err := m.Start(ctx, s.ID, "ana"); err != nil {
 		t.Fatal(err)
 	}
 	m.tasks.Wait()
@@ -656,7 +656,7 @@ func TestContainerFollowsTheServersName(t *testing.T) {
 	}
 	restart := func() {
 		t.Helper()
-		if err := m.Start(ctx, s.ID); err != nil {
+		if err := m.Start(ctx, s.ID, "ana"); err != nil {
 			t.Fatal(err)
 		}
 		m.tasks.Wait()
@@ -667,7 +667,7 @@ func TestContainerFollowsTheServersName(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Still on, in the container with its old name
-	if err := m.Stop(ctx, s.ID); err != nil {
+	if err := m.Stop(ctx, s.ID, "ana"); err != nil {
 		t.Fatal(err)
 	}
 	m.tasks.Wait()
