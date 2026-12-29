@@ -34,9 +34,13 @@ func TestNews(t *testing.T) {
 	ctx := context.Background()
 	s := startedServer(t, m)
 	want("server.started")
+	server, err := m.store.Server(ctx, s.ID) // its container got its name when it started
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	is := func(state, health string, restarts int) {
-		d.set(s.Container, docker.Container{State: state, Health: health, Restarts: restarts})
+		d.set(server.Container, docker.Container{State: state, Health: health, Restarts: restarts})
 	}
 	is("running", "healthy", 4)
 	last := m.lookForCrashes(ctx, nil)
