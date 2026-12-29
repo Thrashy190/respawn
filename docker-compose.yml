@@ -29,6 +29,8 @@ services:
       RESPAWN_ROUTES_FILE: /routes/routes.json
       RESPAWN_BACKUP_HOURS: ${RESPAWN_BACKUP_HOURS:-}
       RESPAWN_BACKUP_KEEP: ${RESPAWN_BACKUP_KEEP:-}
+      RESPAWN_EVENTS_URL: ${RESPAWN_EVENTS_URL:-}
+      RESPAWN_EVENTS_TOKEN: ${RESPAWN_EVENTS_TOKEN:-}
     ports:
       # 127.0.0.1 keeps the panel to this machine, or to a reverse proxy on it
       - "${RESPAWN_BIND:-127.0.0.1}:${RESPAWN_PORT:-8080}:8080"
